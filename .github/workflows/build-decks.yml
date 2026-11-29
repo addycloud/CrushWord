@@ -38,9 +38,10 @@ jobs:
           path: |
             decks/*.jsonl.gz
             manifest.json
-            app/src/main/assets/decks/mini.jsonl.gz
+            app/src/main/assets/decks/mini.deck
 
-      # 版本化 Release 资产：每次带日期，URL 不可变避免 CDN 缓存坑
+      # 版本化 Release 资产：tag 带日期，URL 不可变避免 CDN 缓存坑。
+      # ⚠️ 新 tag 生成后必须同步改 App 里的 DeckDownloader.DECK_TAG。
       - name: Publish to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -52,15 +53,33 @@ jobs:
             --notes "Auto-built from ECDICT (MIT)" 2>/dev/null || \
           gh release upload "$TAG" decks/*.jsonl.gz manifest.json --clobber
 
+      # 镜像到 Gitee：Gitee API 创建仓库默认私有，必须先 PATCH 改公开，
+      # 否则 release 下载直链返回 403（ADAS）。附件端点是 /releases/{id}/attach_files。
       - name: Mirror to Gitee Release
         if: ${{ secrets.GITEE_TOKEN != '' }}
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITEE_OWNER: addycloud
+          GITEE_REPO: CrushWord-Decks
         run: |
+          set -e
           TAG="decks-$(date -u +%Y%m%d)"
+
+          # 1) 确保仓库公开（PATCH 生效，POST 传 private=false 无效）
+          curl -sf -X PATCH \
+            "https://gitee.com/api/v5/repos/$GITEE_OWNER/$GITEE_REPO" \
+            -d "access_token=$GITEE_TOKEN&name=$GITEE_REPO&private=false"
+
+          # 2) 创建 release，取 release id（端点只认 id，不认 tag）
+          REL=$(curl -sf -X POST \
+            "https://gitee.com/api/v5/repos/$GITEE_OWNER/$GITEE_REPO/releases" \
+            -d "access_token=$GITEE_TOKEN&tag_name=$TAG&name=CrushWord%20Decks%20$TAG&body=Auto-built%20from%20ECDICT&target_commitish=main")
+          RID=$(echo "$REL" | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
+
+          # 3) 上传附件（token 放 query，附件的 name 就是文件名）
           for f in decks/*.jsonl.gz manifest.json; do
             curl -sf -X POST \
-              -H "Authorization: token $GITEE_TOKEN" \
-              -F "file=@$f" \
-              "https://gitee.com/api/v5/repos/${{ secrets.GITEE_OWNER }}/crushword-decks/releases/$TAG/assets"
+              "https://gitee.com/api/v5/repos/$GITEE_OWNER/$GITEE_REPO/releases/$RID/attach_files?access_token=$GITEE_TOKEN" \
+              -F "file=@$f"
           done
+          echo "Mirrored $TAG (release id $RID) to Gitee"
