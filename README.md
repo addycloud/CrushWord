@@ -62,17 +62,30 @@ python tools/build_deck/fetch_sources.py
 # 2. 生成各分册 + manifest + 内置 mini
 python tools/build_deck/make_deck.py tools/build_deck/ecdict.csv
 
-# 3. 把 decks/*.jsonl.gz 和 manifest.json 发布到 GitHub/Gitee Release（见设计方案 9.4）
+# 3. 把 decks/*.jsonl.gz 和 manifest.json 发布到两个 Release（见设计方案 9.4）
 ```
 
 词库是纯静态数据，可用 CI 自动发布；App 安装包 release 仍手动签名。
+
+### 已发布镜像（2026-11-29）
+
+- 代码仓库：https://gitee.com/addycloud/CrushWord
+- 词库仓库：https://gitee.com/addycloud/CrushWord-Decks
+- 词库 Release（固定 tag `decks-20261129`）：含 6 本 ECDICT 词书 + manifest
+
+⚠️ **Gitee 两个坑**（发布时踩过）：
+1. 用 API 创建仓库即使传 `private=false`，默认仍是**私有** → 下载直链 403。
+   必须再 `PATCH /api/v5/repos/{owner}/{repo}` 传 `private=false` 改公开，并回读确认。
+2. Gitee **不支持** `releases/latest/download/manifest.json` 别名（404）。
+   App 内已写死固定 tag 路径（`DeckDownloader.DECK_TAG`），重新生成词库时要同步更新该常量。
 
 ## 落地进度
 
 - [x] MVP：Glance 四 Pill + 复制/发音 + 5 秒撤销 + 内置 mini + 多尺寸裁剪 + 全局 wordId 进度表
 - [x] V1：ECDICT 预处理脚本 + 双镜像下载 + 词库管理 + 已掌握恢复
-- [ ] V2：全屏真滑动刷题页的变形词展示、复习间隔可配置、统计
-- [ ] V3：StackView 只读速览小组件（方案 E）
+- [x] V2：全屏真滑动刷题页的变形词展示、复习间隔可配置、保持性复测、统计图表、自定义 JSONL 导入
+- [x] V2+：App 内小组件管理页（已添加实例 / 配置分类 / 刷新 / 删除）+ 设置页
+- [x] V3：StackView 只读速览小组件（方案 E，按不熟/陌生/待复习/已掌握分类浏览）
 
 ## 许可
 

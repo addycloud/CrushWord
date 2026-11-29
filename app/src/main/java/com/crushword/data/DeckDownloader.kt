@@ -168,10 +168,12 @@ class DeckDownloader private constructor(private val context: Context) {
     }
 
     companion object {
+        // 固定 tag：Gitee 不支持 releases/latest/download 别名，必须写明确 tag。
+        const val DECK_TAG = "decks-20261129"
         const val DEFAULT_MANIFEST_GITHUB =
-            "https://github.com/addycloud/CrushWord-Decks/releases/latest/download/manifest.json"
+            "https://github.com/addycloud/CrushWord-Decks/releases/download/$DECK_TAG/manifest.json"
         const val DEFAULT_MANIFEST_GITEE =
-            "https://gitee.com/addycloud/CrushWord-Decks/releases/latest/download/manifest.json"
+            "https://gitee.com/addycloud/CrushWord-Decks/releases/download/$DECK_TAG/manifest.json"
 
         @Volatile
         private var INSTANCE: DeckDownloader? = null
