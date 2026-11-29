@@ -43,20 +43,39 @@ import androidx.glance.action.actionStartActivity
  * 我们据此做三档裁剪，而不是按格数硬编码。
  */
 class CrushWordWidget : GlanceAppWidget() {
-    override val sizeMode = SizeMode.Exact
+    // 用 Single 而非 Exact：部分启动器（如 Microsoft Launcher）不传尺寸 options，
+    // Exact 模式下 LocalSize 解析失败会导致 provideGlance 抛异常 → 显示系统占位文案。
+    override val sizeMode = SizeMode.Single
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        // 首次绑定 / 无 currentWordId 时，先占位抽一张词；之后每次都实时读 Room（不走时间缓存）
-        ensureWord(context, id)
-        val state = getAppWidgetState(context, PreferencesGlanceStateDefinition, id)
-        provideContent { GlanceTheme { WidgetContent(state) } }
+        // 必须保证无论数据读取是否成功都调用 provideContent，否则系统显示"点击以打开此应用"占位文案。
+        var error: String? = null
+        runCatching { ensureWord(context, id) }
+            .onFailure {
+                android.util.Log.e(TAG, "ensureWord 失败，渲染占位", it)
+                error = it.javaClass.simpleName + ": " + (it.message ?: "")
+            }
+        val state = runCatching {
+            getAppWidgetState(context, PreferencesGlanceStateDefinition, id)
+        }.getOrElse {
+            android.util.Log.e(TAG, "读取 state 失败", it)
+            error = error ?: (it.javaClass.simpleName + ": " + (it.message ?: ""))
+            androidx.datastore.preferences.core.emptyPreferences()
+        }
+        // 把诊断信息也写进 state，渲染时若正常卡为空就显示错误，便于无 adb 定位
+        val renderState = if (error != null && state[WidgetStateKeys.WORD] == null) {
+            androidx.datastore.preferences.core.preferencesOf(
+                WidgetStateKeys.WORD to "诊断",
+                WidgetStateKeys.DEF to error!!.take(80),
+            )
+        } else state
+        provideContent { GlanceTheme { WidgetContent(renderState) } }
     }
 
     private suspend fun ensureWord(context: Context, id: GlanceId) {
         val widgetId = (id as? androidx.glance.appwidget.AppWidgetId)?.appWidgetId ?: return
         val repo = ProgressRepository.get(context)
-        if (repo.currentCard(widgetId) == null) return
-        // 把当前卡镜像写进 state（供渲染读），Room 才是权威
+        // 只查一次，避免重复查库
         val card = repo.currentCard(widgetId) ?: return
         androidx.glance.appwidget.state.updateAppWidgetState(context, PreferencesGlanceStateDefinition, id) { p ->
             val m = p.toMutablePreferences()
@@ -67,6 +86,10 @@ class CrushWordWidget : GlanceAppWidget() {
             m
         }
     }
+
+    companion object {
+        private const val TAG = "CrushWordWidget"
+    }
 }
 
 class CrushWordWidgetReceiver : GlanceAppWidgetReceiver() {
@@ -76,8 +99,10 @@ class CrushWordWidgetReceiver : GlanceAppWidgetReceiver() {
 @Composable
 private fun WidgetContent(state: Preferences) {
     val ctx = LocalContext.current
-    val wDp = LocalSize.current.width.value
-    val hDp = LocalSize.current.height.value
+    // LocalSize 在部分启动器/首次渲染时可能为 0 或异常值，用 runCatching 兜底避免整个 content 崩掉
+    val size = runCatching { LocalSize.current }.getOrNull()
+    val wDp = size?.width?.value ?: 0f
+    val hDp = size?.height?.value ?: 0f
     val tier = tierFor(wDp, hDp)
 
     val word = state[WidgetStateKeys.WORD] ?: "—"
