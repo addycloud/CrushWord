@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <string name="app_name">CrushWord</string>
+    <string name="widget_score_name">刷单词 · 打分</string>
+
+    <!-- 小组件四向 Pill：英文短标签，防换行 -->
+    <string name="act_unknown">↓ New</string>
+    <string name="act_hard">← Hard</string>
+    <string name="act_good">→ Good</string>
+    <string name="act_done">↑ Done</string>
+
+    <string name="copy">复制</string>
+    <string name="speak">朗读</string>
+    <string name="undo">撤销</string>
+    <string name="open_study">打开刷题</string>
+    <string name="feedback_down">已标记陌生</string>
+    <string name="feedback_left">熟悉度 -1</string>
+    <string name="feedback_right">熟悉度 +1</string>
+    <string name="feedback_up">已掌握</string>
+    <string name="feedback_undo">已撤销</string>
+
+    <string name="title_home">CrushWord</string>
+    <string name="title_decks">词库</string>
+    <string name="title_settings">设置</string>
+    <string name="title_mastered">已掌握</string>
+    <string name="empty_all_mastered">全部掌握或词库为空，去词库页下载吧</string>
+    <string name="restore">恢复复习</string>
+    <string name="mastered_empty">还没有已掌握的词</string>
+
+    <string name="deck_builtin">内置 500 词</string>
+    <string name="deck_download">下载词库</string>
+    <string name="deck_downloading">下载中…</string>
+    <string name="deck_current">当前词库</string>
+    <string name="deck_use">使用</string>
+    <string name="deck_progress_builtin">已内置 500 / 共 %1$d，点击补全</string>
+
+    <string name="mirror_auto">自动择优</string>
+    <string name="mirror_github">仅 GitHub</string>
+    <string name="mirror_gitee">仅 Gitee</string>
+    <string name="mirror_custom">自定义 URL</string>
+    <string name="label_mirror">词库镜像</string>
+    <string name="label_copy_template">复制模板</string>
+    <string name="copy_template_hint">{word} / {word}\n{ph}\n{def}</string>
+
+    <string name="err_mirror_login">镜像返回了登录页</string>
+    <string name="err_bad_file">词库文件损坏或校验失败</string>
+    <string name="download_ok">词库已就绪</string>
+    <string name="tts_lang_missing">未安装英语语音包</string>
+    <string name="mute_hint">媒体音量为 0，可能听不到发音</string>
+
+    <string name="study_title">刷题</string>
+    <string name="study_hint">左滑生疏 · 右滑熟悉 · 上滑掌握 · 下滑陌生</string>
+    <string name="about_source">词库来源与许可</string>
+
+    <!-- 小组件 E：StackView 只读速览 -->
+    <string name="stack_browse_name">刷单词 · 速览</string>
+    <string name="stack_browse_title">浏览模式 · 点开关设置分类</string>
+    <string name="tab_widgets">小组件</string>
+    <string name="tab_stats">统计</string>
+    <string name="widget_manage_hint">在桌面长按空白处添加小组件。已添加的实例如下，点配置可切换分类/词库。</string>
+    <string name="widget_score_desc">打分 · 四向点按</string>
+    <string name="widget_browse_desc">速览 · 只读甩卡</string>
+    <string name="widget_refresh">刷新</string>
+    <string name="widget_configure">配置</string>
+    <string name="widget_none">本机暂无已添加的小组件</string>
+    <string name="stats_overview">学习概览</string>
+    <string name="stats_actions">动作统计</string>
+</resources>

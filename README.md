@@ -1,0 +1,79 @@
+# CrushWord
+
+Android 桌面小组件刷单词 App。在小组件上「一眼看词、一键标记」，四向动作改熟悉度；点卡片进全屏页真滑动深刷。词库来自 ECDICT(MIT)，GitHub/Gitee 双镜像择优下载，内置 500 词离线兜底。
+
+> 设计方案见 [CrushWord-桌面小组件刷单词设计方案.md](./CrushWord-桌面小组件刷单词设计方案.md)
+
+## 技术栈
+
+Kotlin + Jetpack Compose + Glance（小组件）+ Room + WorkManager + DataStore + KSP，JDK 17，minSdk 28 / targetSdk 36。
+
+## 项目结构
+
+```
+app/src/main/java/com/crushword/
+  CrushWordApp.kt              Application：单例初始化、TTS 预热、内置词库导入、每日 WorkManager
+  MainActivity.kt              词库管理 / 已掌握恢复 / 设置
+  data/
+    Entities.kt                Room 表：词条/关联/进度/widget占位/流水/词书元数据/撤销快照
+    WordDao.kt                 抽取查询（统一 SQL + 两级兜底）、进度读写
+    WordDatabase.kt            Room 数据库
+    ProgressRepository.kt      四向动作、撤销、Mutex 事务、防撞词占位（核心）
+    Preferences.kt             DataStore：词库/镜像/模板/会话/环形缓冲
+    DeckRepository.kt          JSONL.GZ 解析导入
+    DeckDownloader.kt          双镜像探测、劫持预检、sha256 校验
+  widget/
+    CrushWordWidget.kt         小组件 A：Glance 四 Pill + 多尺寸裁剪
+    WidgetActionCallback.kt    四向动作 + 复制/发音桥接 + 刷新所有实例
+    WidgetUpdateWorker.kt      每日兜底刷新
+    WidgetState.kt             Glance state keys / 尺寸分档
+  study/
+    StudyActivity.kt           全屏真滑动刷题（方案 C）
+    CopyBridgeActivity.kt      前台透明页写剪贴板
+    SpeakActivity.kt           前台透明页 TTS 朗读（单例预热 + 超时）
+tools/build_deck/              ECDICT -> JSONL.GZ + manifest 处理流水线
+decks/                         词库产物（gitignore，由 CI 生成）
+app/src/main/assets/decks/     内置 mini 500 词（真子集，mini.deck）
+```
+
+> ⚠️ 内置词库必须用 `.deck` 后缀而不是 `.jsonl.gz`：aapt2 打包 assets 时会自动解压 `.gz`
+> 并去掉后缀，导致 `assets.open("decks/xxx.gz")` 找不到文件、启动即闪退。`make_deck.py`
+> 已按此约定输出 `mini.deck`。
+
+## 构建
+
+```bash
+# 本机系统代理 7890 是死端口，务必直连
+unset HTTPS_PROXY HTTP_PROXY http_proxy https_proxy ALL_PROXY
+
+./gradlew :app:assembleDebug
+# 产物：app/build/outputs/apk/debug/crushword-app-debug.apk
+adb install -r app/build/outputs/apk/debug/crushword-app-debug.apk
+```
+
+首次编译会下载 Gradle 8.13 与依赖，需要几分钟。
+
+## 生成词库
+
+```bash
+# 1. 下载 ECDICT（约 40MB）
+python tools/build_deck/fetch_sources.py
+
+# 2. 生成各分册 + manifest + 内置 mini
+python tools/build_deck/make_deck.py tools/build_deck/ecdict.csv
+
+# 3. 把 decks/*.jsonl.gz 和 manifest.json 发布到 GitHub/Gitee Release（见设计方案 9.4）
+```
+
+词库是纯静态数据，可用 CI 自动发布；App 安装包 release 仍手动签名。
+
+## 落地进度
+
+- [x] MVP：Glance 四 Pill + 复制/发音 + 5 秒撤销 + 内置 mini + 多尺寸裁剪 + 全局 wordId 进度表
+- [x] V1：ECDICT 预处理脚本 + 双镜像下载 + 词库管理 + 已掌握恢复
+- [ ] V2：全屏真滑动刷题页的变形词展示、复习间隔可配置、统计
+- [ ] V3：StackView 只读速览小组件（方案 E）
+
+## 许可
+
+词库数据来自 [ECDICT (MIT)](https://github.com/skywind3000/ECDICT)，保留上游 LICENSE。详见 [tools/build_deck/LICENSES.md](./tools/build_deck/LICENSES.md)。

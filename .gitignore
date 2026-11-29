@@ -1,0 +1,15 @@
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build
+/cypress
+app/build/
+app/release/
+decks/*.jsonl.gz
+manifest.json
+!app/src/main/assets/decks/mini.deck
+keystore.properties
+*.jks
+tools/build_deck/ecdict.csv

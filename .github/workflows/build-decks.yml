@@ -1,0 +1,66 @@
+name: Build & Publish Decks
+
+# 词库是纯静态数据，可自动发布；App 安装包 release 仍手动（见设计方案 9.4）。
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * 1'   # 每周一检查上游是否更新
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Fetch ECDICT
+        run: python tools/build_deck/fetch_sources.py
+
+      - name: Check upstream hash
+        id: hash
+        run: |
+          H=$(sha256sum tools/build_deck/ecdict.csv | cut -d' ' -f1)
+          echo "hash=$H" >> "$GITHUB_OUTPUT"
+          echo "上游 ECDICT hash: $H"
+
+      - name: Build decks
+        run: python tools/build_deck/make_deck.py tools/build_deck/ecdict.csv
+
+      - name: Upload artifact (archive)
+        uses: actions/upload-artifact@v4
+        with:
+          name: decks-${{ github.run_number }}
+          path: |
+            decks/*.jsonl.gz
+            manifest.json
+            app/src/main/assets/decks/mini.jsonl.gz
+
+      # 版本化 Release 资产：每次带日期，URL 不可变避免 CDN 缓存坑
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="decks-$(date -u +%Y%m%d)"
+          gh release create "$TAG" \
+            decks/*.jsonl.gz manifest.json \
+            --title "Word decks $TAG" \
+            --notes "Auto-built from ECDICT (MIT)" 2>/dev/null || \
+          gh release upload "$TAG" decks/*.jsonl.gz manifest.json --clobber
+
+      - name: Mirror to Gitee Release
+        if: ${{ secrets.GITEE_TOKEN != '' }}
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          TAG="decks-$(date -u +%Y%m%d)"
+          for f in decks/*.jsonl.gz manifest.json; do
+            curl -sf -X POST \
+              -H "Authorization: token $GITEE_TOKEN" \
+              -F "file=@$f" \
+              "https://gitee.com/api/v5/repos/${{ secrets.GITEE_OWNER }}/crushword-decks/releases/$TAG/assets"
+          done

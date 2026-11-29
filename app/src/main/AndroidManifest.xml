@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- 枚举系统 TTS 引擎时用（SpeakActivity 检查语言包是否可用） -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".CrushWordApp"
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.CrushWord">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.CrushWord">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 全屏真滑动刷题页（方案 C） -->
+        <activity
+            android:name=".study.StudyActivity"
+            android:exported="false"
+            android:theme="@style/Theme.CrushWord"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 前台透明桥接页：复制 / 发音，只做一件事立刻 finish -->
+        <activity
+            android:name=".study.CopyBridgeActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.CrushWord.Translucent"
+            android:excludeFromRecents="true"
+            android:noHistory="true" />
+        <activity
+            android:name=".study.SpeakActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.CrushWord.Translucent"
+            android:excludeFromRecents="true"
+            android:noHistory="true" />
+
+        <!-- 小组件 E：StackView 只读速览（分类配置） -->
+        <receiver
+            android:name=".widget.browse.StackBrowseProvider"
+            android:exported="true"
+            android:label="@string/stack_browse_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/stack_browse_widget_info" />
+        </receiver>
+        <service
+            android:name=".widget.browse.StackBrowseService"
+            android:permission="android.permission.BIND_REMOTEVIEWS"
+            android:exported="false" />
+        <activity
+            android:name=".widget.browse.StackBrowseConfigActivity"
+            android:exported="false"
+            android:theme="@style/Theme.CrushWord" />
+
+        <!-- 小组件 A：打分（Glance） -->
+        <receiver
+            android:name=".widget.CrushWordWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_score_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/crushword_widget_info" />
+        </receiver>
+
+    </application>
+</manifest>

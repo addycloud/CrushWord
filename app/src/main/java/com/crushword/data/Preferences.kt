@@ -1,0 +1,132 @@
+package com.crushword.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences as DsPrefs
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.crushWordDataStore: DataStore<DsPrefs> by preferencesDataStore(name = "crushword_prefs")
+
+/** 供小组件 E 的配置等跨包访问同一份 DataStore。 */
+object AppDataStore {
+    fun get(context: Context): DataStore<DsPrefs> = context.applicationContext.crushWordDataStore
+}
+
+/** 镜像策略：auto / github / gitee / custom */
+enum class MirrorMode(val key: String) {
+    AUTO("auto"), GITHUB("github"), GITEE("gitee"), CUSTOM("custom");
+    companion object { fun from(s: String?) = entries.firstOrNull { it.key == s } ?: AUTO }
+}
+
+/** 复习间隔策略：standard=文档默认 / relaxed=宽松（间隔翻倍）/ intensive=密集（间隔减半） */
+enum class IntervalMode(val key: String, val label: String) {
+    STANDARD("standard", "标准（10m/1d/3d/7d/15d/30d）"),
+    RELAXED("relaxed", "宽松（间隔 ×2）"),
+    INTENSIVE("intensive", "密集（间隔 ÷2）");
+    companion object { fun from(s: String?) = entries.firstOrNull { it.key == s } ?: STANDARD }
+}
+
+/** 方案 E 速览小组件的分类 */
+enum class BrowseCategory(val key: String, val label: String) {
+    UNFAMILIAR("unfamiliar", "不熟 f≤1"),
+    UNKNOWN("unknown", "陌生 f=0"),
+    DUE("due", "今日待复习"),
+    MASTERED("mastered", "已掌握");
+    companion object { fun from(s: String?) = entries.firstOrNull { it.key == s } ?: UNFAMILIAR }
+}
+
+class Preferences private constructor(private val context: Context) {
+
+    private object Keys {
+        val DECK_ID = stringPreferencesKey("deck_id")
+        val MIRROR = stringPreferencesKey("mirror_mode")
+        val CUSTOM_URL = stringPreferencesKey("custom_url")
+        val COPY_TEMPLATE = stringPreferencesKey("copy_template")
+        val SESSION_START = longPreferencesKey("session_start")
+        val LAST_ACTIVE = longPreferencesKey("last_active")
+        val RECENT_IDS = stringSetPreferencesKey("recent_ids")
+        val MASTERED_RECHECK = booleanPreferencesKey("mastered_recheck")
+        val MANIFEST_URL = stringPreferencesKey("manifest_url")
+        val INTERVAL_MODE = stringPreferencesKey("interval_mode")
+        val RECHECK_ENABLED = booleanPreferencesKey("recheck_enabled")
+        val BROWSE_CATEGORY = stringPreferencesKey("browse_category")
+
+        fun browseCategory(widgetId: Int) = stringPreferencesKey("browse_category_$widgetId")
+    }
+
+    val deckId: Flow<String> = AppDataStore.get(context).data.map { it[Keys.DECK_ID] ?: DEFAULT_DECK }
+    val mirrorMode: Flow<MirrorMode> = AppDataStore.get(context).data.map { MirrorMode.from(it[Keys.MIRROR]) }
+    val customUrl: Flow<String> = AppDataStore.get(context).data.map { it[Keys.CUSTOM_URL] ?: "" }
+    val copyTemplate: Flow<String> = AppDataStore.get(context).data.map { it[Keys.COPY_TEMPLATE] ?: "{word}\n{ph}\n{def}" }
+    val recentIds: Flow<Set<String>> = AppDataStore.get(context).data.map { it[Keys.RECENT_IDS] ?: emptySet() }
+    val sessionStart: Flow<Long> = AppDataStore.get(context).data.map { it[Keys.SESSION_START] ?: 0L }
+    val manifestUrl: Flow<String> = AppDataStore.get(context).data.map { it[Keys.MANIFEST_URL] ?: "" }
+    val intervalMode: Flow<IntervalMode> = AppDataStore.get(context).data.map { IntervalMode.from(it[Keys.INTERVAL_MODE]) }
+    val recheckEnabled: Flow<Boolean> = AppDataStore.get(context).data.map { it[Keys.RECHECK_ENABLED] ?: true }
+    val browseCategory: Flow<BrowseCategory> = AppDataStore.get(context).data.map { BrowseCategory.from(it[Keys.BROWSE_CATEGORY]) }
+    fun browseCategoryFor(widgetId: Int): Flow<BrowseCategory> = AppDataStore.get(context).data.map {
+        BrowseCategory.from(it[Keys.browseCategory(widgetId)])
+    }
+
+    suspend fun setDeckId(id: String) = AppDataStore.get(context).edit { it[Keys.DECK_ID] = id }
+    suspend fun setMirror(mode: MirrorMode) = AppDataStore.get(context).edit { it[Keys.MIRROR] = mode.key }
+    suspend fun setCustomUrl(url: String) = AppDataStore.get(context).edit { it[Keys.CUSTOM_URL] = url }
+    suspend fun setCopyTemplate(t: String) = AppDataStore.get(context).edit { it[Keys.COPY_TEMPLATE] = t }
+    suspend fun setManifestUrl(url: String) = AppDataStore.get(context).edit { it[Keys.MANIFEST_URL] = url }
+    suspend fun setIntervalMode(mode: IntervalMode) = AppDataStore.get(context).edit { it[Keys.INTERVAL_MODE] = mode.key }
+    suspend fun setRecheckEnabled(on: Boolean) = AppDataStore.get(context).edit { it[Keys.RECHECK_ENABLED] = on }
+    suspend fun setBrowseCategory(category: BrowseCategory) = AppDataStore.get(context).edit { it[Keys.BROWSE_CATEGORY] = category.key }
+    suspend fun setBrowseCategoryFor(widgetId: Int, category: BrowseCategory) =
+        AppDataStore.get(context).edit { it[Keys.browseCategory(widgetId)] = category.key }
+
+    /** 会话边界：30 分钟无点击或进程重启算新会话。 */
+    suspend fun touchSession(now: Long): Long {
+        var start = 0L
+        AppDataStore.get(context).edit { p ->
+            val last = p[Keys.LAST_ACTIVE] ?: 0L
+            start = if (now - last > SESSION_GAP_MS || p[Keys.SESSION_START] == null) {
+                now.also { p[Keys.SESSION_START] = it }
+            } else {
+                p[Keys.SESSION_START]!!
+            }
+            p[Keys.LAST_ACTIVE] = now
+        }
+        return start
+    }
+
+    /** 环形缓冲 N=4：实现"隔 3 张"的间隔提取效应。 */
+    suspend fun pushRecent(wordId: String, n: Int = 4) {
+        AppDataStore.get(context).edit { p ->
+            val cur = (p[Keys.RECENT_IDS] ?: emptySet()).toMutableList()
+            cur.remove(wordId)
+            cur.add(wordId)
+            while (cur.size > n) cur.removeAt(0)
+            p[Keys.RECENT_IDS] = cur.toSet()
+        }
+    }
+
+    suspend fun removeRecent(wordId: String) {
+        AppDataStore.get(context).edit { p ->
+            val cur = (p[Keys.RECENT_IDS] ?: emptySet()).toMutableSet()
+            cur.remove(wordId)
+            p[Keys.RECENT_IDS] = cur
+        }
+    }
+
+    companion object {
+        const val DEFAULT_DECK = "ecdict_gk_3677"
+        const val SESSION_GAP_MS = 30L * 60 * 1000
+        @Volatile
+        private var INSTANCE: Preferences? = null
+        fun get(context: Context): Preferences = INSTANCE ?: synchronized(this) {
+            INSTANCE ?: Preferences(context.applicationContext).also { INSTANCE = it }
+        }
+    }
+}
