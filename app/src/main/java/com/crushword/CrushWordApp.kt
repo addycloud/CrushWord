@@ -2,7 +2,6 @@ package com.crushword
 
 import android.app.Application
 import android.util.Log
-import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -11,7 +10,7 @@ import com.crushword.data.DeckRepository
 import com.crushword.data.Preferences
 import com.crushword.data.WordDatabase
 import com.crushword.study.TtsHolder
-import com.crushword.widget.CrushWordWidget
+import com.crushword.widget.CrushWordWidgetReceiver
 import com.crushword.widget.WidgetUpdateWorker
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -56,9 +55,7 @@ class CrushWordApp : Application() {
         appScope.launch {
             runCatching {
                 DeckRepository.get(this@CrushWordApp).importBuiltinIfNeeded()
-                val ids = GlanceAppWidgetManager(this@CrushWordApp)
-                    .getGlanceIds(CrushWordWidget::class.java)
-                ids.forEach { CrushWordWidget().update(this@CrushWordApp, it) }
+                CrushWordWidgetReceiver.refreshAll(this@CrushWordApp)
             }.onFailure { Log.e(TAG, "导入内置词库/刷新小组件失败", it) }
         }
 

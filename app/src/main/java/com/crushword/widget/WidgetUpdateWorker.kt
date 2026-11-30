@@ -1,7 +1,6 @@
 package com.crushword.widget
 
 import android.content.Context
-import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.crushword.data.Preferences
@@ -24,10 +23,7 @@ class WidgetUpdateWorker(appContext: Context, params: WorkerParameters) : Corout
             ProgressRepository.get(applicationContext).recheckMastered(now)
         }
 
-        val manager = GlanceAppWidgetManager(applicationContext)
-        manager.getGlanceIds(CrushWordWidget::class.java).forEach { id ->
-            CrushWordWidget().update(applicationContext, id)
-        }
+        CrushWordWidgetReceiver.refreshAll(applicationContext)
         Result.success()
     } catch (_: Exception) {
         Result.retry()

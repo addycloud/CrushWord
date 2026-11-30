@@ -38,6 +38,18 @@
             android:theme="@style/Theme.CrushWord"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- 速览只读详情 -->
+        <activity
+            android:name=".study.BrowseDetailActivity"
+            android:exported="false"
+            android:theme="@style/Theme.CrushWord" />
+
+        <!-- 小组件外观 / 颜色 / 透明度 / 点击动作设置 -->
+        <activity
+            android:name=".ui.settings.WidgetAppearanceActivity"
+            android:exported="false"
+            android:theme="@style/Theme.CrushWord" />
+
         <!-- 前台透明桥接页：复制 / 发音，只做一件事立刻 finish -->
         <activity
             android:name=".study.CopyBridgeActivity"
@@ -66,16 +78,19 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/stack_browse_widget_info" />
         </receiver>
-        <service
-            android:name=".widget.browse.StackBrowseService"
-            android:permission="android.permission.BIND_REMOTEVIEWS"
-            android:exported="false" />
         <activity
             android:name=".widget.browse.StackBrowseConfigActivity"
             android:exported="false"
             android:theme="@style/Theme.CrushWord" />
+        <receiver
+            android:name=".widget.browse.BrowseActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.crushword.action.BROWSE" />
+            </intent-filter>
+        </receiver>
 
-        <!-- 小组件 A：打分（Glance） -->
+        <!-- 小组件 A：打分（经典 RemoteViews，与速览组件同一渲染路径） -->
         <receiver
             android:name=".widget.CrushWordWidgetReceiver"
             android:exported="true"
@@ -86,6 +101,13 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/crushword_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.ScoreActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.crushword.action.SCORE" />
+            </intent-filter>
         </receiver>
 
     </application>

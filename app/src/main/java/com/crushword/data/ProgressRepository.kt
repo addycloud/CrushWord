@@ -140,6 +140,8 @@ class ProgressRepository private constructor(private val context: Context) {
             dueAt = snap.prevDueAt,
             cooldownUntil = snap.prevCooldownUntil,
             updatedAt = now,
+            // 快照不含 starred；保留现有重点标记不被撤销清掉
+            starred = dao.progress(snap.wordId)?.starred ?: 0,
         ))
         dao.upsertSession(WidgetSession(widgetId, snap.wordId, now))
         prefs.removeRecent(snap.wordId)
@@ -203,14 +205,56 @@ class ProgressRepository private constructor(private val context: Context) {
 
     private suspend fun byWordId(wordId: String): Candidate? = dao.candidateById(wordId)
 
+    /** 按 wordId 取卡，供速览组件的发音/复制动作使用（不写任何状态）。 */
+    suspend fun cardById(wordId: String): Candidate? = dao.candidateById(wordId)
+
+    // ---------- 重点词（⭐） ----------
+
+    /** 切换重点标记，返回切换后的状态（true = 已标）。 */
+    suspend fun toggleStar(wordId: String): Boolean {
+        val cur = dao.starredOf(wordId) ?: 0
+        val next = if (cur == 1) 0 else 1
+        dao.setStarred(wordId, next, System.currentTimeMillis())
+        return next == 1
+    }
+
+    suspend fun isStarred(wordId: String): Boolean = dao.starredOf(wordId) == 1
+
+    suspend fun starredWords(): List<Candidate> = dao.starredWords()
+
+    /** 把指定词设为某 widget 的当前卡（小组件点进来时定位到那张词卡）。 */
+    suspend fun focusCard(widgetId: Int, wordId: String): Candidate? {
+        val card = dao.candidateById(wordId) ?: return null
+        dao.upsertSession(WidgetSession(widgetId, wordId, System.currentTimeMillis()))
+        return card
+    }
+
     /** 展示/打分时刷新 lastSeenSessionAt，让 f=0 的错题在本会话内可被重新抽到。 */
     suspend fun touchSeen(wordId: String, now: Long = System.currentTimeMillis()) {
         dao.progress(wordId)?.let { dao.upsertProgress(it.copy(lastSeenSessionAt = now)) }
     }
 
-    /** 方案 E：按分类取一叠只读卡片。 */
-    suspend fun browse(category: BrowseCategory, limit: Int = 8): List<Candidate> =
-        dao.browseCards(prefs.deckId.first(), category.key, System.currentTimeMillis(), limit)
+    /** 方案 E：按分类取一叠只读卡片。ALL = 整本词书，避免只有几张卡反复循环。 */
+    suspend fun browse(category: BrowseCategory, limit: Int = BROWSE_LIMIT): List<Candidate> {
+        val deckId = prefs.deckId.first()
+        return if (category == BrowseCategory.ALL) {
+            dao.browseAllCards(deckId, limit)
+        } else {
+            dao.browseCards(deckId, category.key, System.currentTimeMillis(), limit)
+        }
+    }
+
+    /** 按序号取单张浏览卡（速览小组件用，每次只查 1 条）。 */
+    suspend fun browseCardAt(category: BrowseCategory, index: Int): Candidate? {
+        val deckId = prefs.deckId.first()
+        return dao.browseCardAt(deckId, category.key, System.currentTimeMillis(), index)
+    }
+
+    /** 浏览集合总数。 */
+    suspend fun browseCount(category: BrowseCategory): Int {
+        val deckId = prefs.deckId.first()
+        return dao.browseCount(deckId, category.key, System.currentTimeMillis())
+    }
 
     /** V2 统计概览。 */
     suspend fun stats(): Stats {
@@ -224,7 +268,9 @@ class ProgressRepository private constructor(private val context: Context) {
             up = counts["UP"] ?: 0,
             down = counts["DOWN"] ?: 0,
             undo = counts["UNDO"] ?: 0,
-            recentDays = dao.recentReviewTimes().groupingBy {
+            recentDays = dao.reviewTimesSince(
+                java.time.LocalDate.now().minusDays(6).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
+            ).groupingBy {
                 java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
             }.eachCount(),
         )
@@ -249,6 +295,9 @@ class ProgressRepository private constructor(private val context: Context) {
         private const val UNDO_WINDOW_MS = 5_000L
         private const val MASTERED_RECHECK_MS = 30L * 24 * 60 * 60 * 1000
         private const val BATCH = 10
+        /** 速览上限：StackView 的 RemoteViewsService 一次装载过多会卡在"正在加载"，
+         *  取一个流畅上限（高频词优先，dw.i 升序）。App 内速览页同样受此约束。 */
+        const val BROWSE_LIMIT = 2_000
         private val INTERVALS = longArrayOf(
             TEN_MIN,                 // 0 → 10 分钟
             1L * 24 * 3600_000,      // 1 → 1 天

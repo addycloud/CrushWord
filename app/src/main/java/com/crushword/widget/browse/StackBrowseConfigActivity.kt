@@ -55,7 +55,7 @@ class StackBrowseConfigActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ConfigScreen(widgetId: Int, onDone: (BrowseCategory) -> Unit) {
-    var selected by remember { mutableStateOf(BrowseCategory.UNFAMILIAR) }
+    var selected by remember { mutableStateOf(BrowseCategory.ALL) }
     Scaffold(topBar = { TopAppBar(title = { Text("速览小组件 · 选择分类") }) }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).padding(16.dp)) {
             Text("小组件 #$widgetId · 上下甩卡翻页，滑动不改进度", color = LocalContentColor.current.copy(alpha = 0.7f))

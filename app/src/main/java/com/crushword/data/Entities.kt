@@ -1,5 +1,6 @@
 package com.crushword.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -49,6 +50,8 @@ data class WordProgress(
     val cooldownUntil: Long = 0L,
     val lastSeenSessionAt: Long = 0L,
     val updatedAt: Long = 0L,
+    @ColumnInfo(defaultValue = "0")
+    val starred: Int = 0,            // 1 = 重点词（⭐），跨词书共享
 )
 
 /** 每个桌面实例各自占用的当前词，防止多个 widget 撞到同一个词。 */
@@ -60,9 +63,9 @@ data class WidgetSession(
 )
 
 /** 打分流水，掌握不是删除——review_log 永久保留，供"已掌握"列表恢复。 */
-@Entity(tableName = "review_log", primaryKeys = ["id"])
+@Entity(tableName = "review_log")
 data class ReviewLog(
-    val id: Long,
+    @androidx.room.PrimaryKey(autoGenerate = true) val id: Long = 0,
     val wordId: String,
     val action: String,   // LEFT / RIGHT / UP / DOWN / UNDO
     val at: Long,

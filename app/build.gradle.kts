@@ -57,10 +57,9 @@ android {
 
     applicationVariants.all {
         outputs.all {
-            if (name == "debug") {
-                (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl)
-                    .outputFileName = "crushword-app-debug.apk"
-            }
+            val out = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
+            if (name == "debug") out.outputFileName = "crushword-app-debug.apk"
+            if (name == "release") out.outputFileName = "crushword-app-release.apk"
         }
     }
 

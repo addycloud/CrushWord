@@ -35,11 +35,12 @@ enum class IntervalMode(val key: String, val label: String) {
 
 /** 方案 E 速览小组件的分类 */
 enum class BrowseCategory(val key: String, val label: String) {
+    ALL("all", "全部词库"),
     UNFAMILIAR("unfamiliar", "不熟 f≤1"),
     UNKNOWN("unknown", "陌生 f=0"),
     DUE("due", "今日待复习"),
     MASTERED("mastered", "已掌握");
-    companion object { fun from(s: String?) = entries.firstOrNull { it.key == s } ?: UNFAMILIAR }
+    companion object { fun from(s: String?) = entries.firstOrNull { it.key == s } ?: ALL }
 }
 
 class Preferences private constructor(private val context: Context) {
@@ -57,8 +58,13 @@ class Preferences private constructor(private val context: Context) {
         val INTERVAL_MODE = stringPreferencesKey("interval_mode")
         val RECHECK_ENABLED = booleanPreferencesKey("recheck_enabled")
         val BROWSE_CATEGORY = stringPreferencesKey("browse_category")
+        val WIDGET_THEME = stringPreferencesKey("widget_theme")
+        val CARD_CLICK_ACTION = stringPreferencesKey("card_click_action")
 
         fun browseCategory(widgetId: Int) = stringPreferencesKey("browse_category_$widgetId")
+
+        /** 按组件类型独立外观：score=打分组件 / browse=速览组件。 */
+        fun widgetTheme(type: String) = stringPreferencesKey("widget_theme_$type")
     }
 
     val deckId: Flow<String> = AppDataStore.get(context).data.map { it[Keys.DECK_ID] ?: DEFAULT_DECK }
@@ -71,6 +77,17 @@ class Preferences private constructor(private val context: Context) {
     val intervalMode: Flow<IntervalMode> = AppDataStore.get(context).data.map { IntervalMode.from(it[Keys.INTERVAL_MODE]) }
     val recheckEnabled: Flow<Boolean> = AppDataStore.get(context).data.map { it[Keys.RECHECK_ENABLED] ?: true }
     val browseCategory: Flow<BrowseCategory> = AppDataStore.get(context).data.map { BrowseCategory.from(it[Keys.BROWSE_CATEGORY]) }
+    val widgetTheme: Flow<WidgetTheme> = AppDataStore.get(context).data.map { WidgetTheme.from(it[Keys.WIDGET_THEME]) }
+
+    /**
+     * 按组件类型读取外观：优先读类型专属 key；未写过则回退旧全局 key（老用户升级无缝继承）。
+     */
+    fun widgetThemeFor(type: String): Flow<WidgetTheme> = AppDataStore.get(context).data.map { p ->
+        WidgetTheme.from(p[Keys.widgetTheme(type)] ?: p[Keys.WIDGET_THEME])
+    }
+    val cardClickAction: Flow<WidgetClickAction> = AppDataStore.get(context).data.map {
+        WidgetClickAction.from(it[Keys.CARD_CLICK_ACTION])
+    }
     fun browseCategoryFor(widgetId: Int): Flow<BrowseCategory> = AppDataStore.get(context).data.map {
         BrowseCategory.from(it[Keys.browseCategory(widgetId)])
     }
@@ -83,6 +100,11 @@ class Preferences private constructor(private val context: Context) {
     suspend fun setIntervalMode(mode: IntervalMode) = AppDataStore.get(context).edit { it[Keys.INTERVAL_MODE] = mode.key }
     suspend fun setRecheckEnabled(on: Boolean) = AppDataStore.get(context).edit { it[Keys.RECHECK_ENABLED] = on }
     suspend fun setBrowseCategory(category: BrowseCategory) = AppDataStore.get(context).edit { it[Keys.BROWSE_CATEGORY] = category.key }
+    suspend fun setWidgetTheme(theme: WidgetTheme) = AppDataStore.get(context).edit { it[Keys.WIDGET_THEME] = theme.toJson() }
+    suspend fun setWidgetThemeFor(type: String, theme: WidgetTheme) =
+        AppDataStore.get(context).edit { it[Keys.widgetTheme(type)] = theme.toJson() }
+    suspend fun setCardClickAction(action: WidgetClickAction) =
+        AppDataStore.get(context).edit { it[Keys.CARD_CLICK_ACTION] = action.key }
     suspend fun setBrowseCategoryFor(widgetId: Int, category: BrowseCategory) =
         AppDataStore.get(context).edit { it[Keys.browseCategory(widgetId)] = category.key }
 

@@ -13,3 +13,6 @@ manifest.json
 keystore.properties
 *.jks
 tools/build_deck/ecdict.csv
+*.jks
+tools/build_deck/ky_test.gz
+tools/build_deck/manifest_check.json

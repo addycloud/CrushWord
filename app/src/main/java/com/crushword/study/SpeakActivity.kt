@@ -124,4 +124,35 @@ object TtsHolder {
         if (tts == null) { warmup(context); return null } // 预热失败时下次点击重建一次
         return tts
     }
+
+    /**
+     * 后台直接朗读，不启动任何 Activity（小组件按钮点击不会把 App 拉到前台）。
+     * 引擎未就绪时先预热，就绪回调里补播；onDone 由超时兜底。
+     */
+    fun speakAsync(context: Context, word: String, onDone: () -> Unit = {}) {
+        val app = context.applicationContext
+        val existing = instance
+        if (existing != null) {
+            existing.stop()
+            existing.speak(word, TextToSpeech.QUEUE_FLUSH, null, "crushword_bg_$word")
+            onDone()
+            return
+        }
+        // 未预热：创建引擎，回调线程里播。引擎实例挂在单例上，供下次复用。
+        try {
+            TextToSpeech(app) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    val tts = instance
+                    if (tts != null) {
+                        tts.setLanguage(Locale.US)
+                        tts.speak(word, TextToSpeech.QUEUE_FLUSH, null, "crushword_bg_$word")
+                    }
+                }
+                onDone()
+            }.also { instance = it }
+        } catch (_: Exception) {
+            instance = null
+            onDone()
+        }
+    }
 }

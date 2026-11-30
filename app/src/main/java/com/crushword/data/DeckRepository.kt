@@ -100,6 +100,13 @@ class DeckRepository private constructor(private val context: Context) {
 
     suspend fun currentDeckId() = Preferences.get(context).deckId
 
+    /** 删除已安装词书（学习进度 word_progress/日志保留，跨词书共享不受影响）。 */
+    suspend fun deleteDeck(deckId: String) = withContext(Dispatchers.IO) {
+        dao.clearDeckWords(deckId)
+        dao.purgeOrphanEntries()
+        dao.deleteDeckMeta(deckId)
+    }
+
     suspend fun masteredWords() = dao.masteredWords()
 
     suspend fun restore(wordId: String) = dao.restoreFromMastered(wordId, System.currentTimeMillis())

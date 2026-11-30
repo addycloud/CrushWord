@@ -1,26 +1,48 @@
 package com.crushword
 
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import com.crushword.data.*
 import com.crushword.ui.settings.StatsScreen
 import com.crushword.ui.settings.WidgetManageScreen
-import com.crushword.widget.CrushWordWidget
+import com.crushword.ui.study.StudyCardScreen
+import com.crushword.widget.CrushWordWidgetReceiver
 import com.crushword.widget.browse.StackBrowseProvider
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -28,6 +50,11 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     private var importResult by mutableStateOf("")
+    private var browseWordId by mutableStateOf<String?>(null)
+    private var browseCategory by mutableStateOf<String?>(null)
+    private var studyWordId by mutableStateOf<String?>(null)
+    private var targetTab by mutableIntStateOf(1)
+    private var browseRequestSeq by mutableLongStateOf(0L)
 
     private val pickJsonl = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -43,15 +70,39 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        consumeBrowseIntent(intent)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 MainScreen(
                     onImport = { deck, onProgress -> importDeck(deck, onProgress) },
                     onPickJsonl = { pickJsonl.launch("*/*") },
                     importResult = importResult,
+                    browseWordId = browseWordId,
+                    browseCategory = browseCategory,
+                    studyWordId = studyWordId,
+                    targetTab = targetTab,
+                    browseRequestSeq = browseRequestSeq,
                 )
             }
         }
+    }
+
+    /** singleTop：已在栈顶时小组件点击走 onNewIntent，必须在这里也接收跳转参数。 */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        consumeBrowseIntent(intent)
+    }
+
+    private fun consumeBrowseIntent(incoming: Intent?) {
+        if (incoming?.getBooleanExtra(EXTRA_OPEN_BROWSE, false) != true) return
+        browseWordId = incoming.getStringExtra(EXTRA_BROWSE_WORD_ID)
+        browseCategory = incoming.getStringExtra(EXTRA_BROWSE_CATEGORY)
+        targetTab = if (incoming.getStringExtra(EXTRA_TARGET) == "study") 0 else 1
+        // 刷词页也需要定位词：小组件点进来时把该词设为首页当前卡。
+        studyWordId = if (targetTab == 0) incoming.getStringExtra(EXTRA_BROWSE_WORD_ID) else null
+        browseRequestSeq += 1
+        // 消费掉，避免旋转屏幕后再次误触发跳转
+        incoming.removeExtra(EXTRA_OPEN_BROWSE)
     }
 
     private fun importDeck(deck: DeckDownloader.DeckFile, onProgress: (String) -> Unit) {
@@ -69,9 +120,10 @@ class MainActivity : ComponentActivity() {
                     val count = DeckRepository.get(this@MainActivity).importFromGzip(
                         r.value.inputStream(), deck.id, deck.name, deck.variant, deck.words, deck.generatedAt,
                     )
-                    prefs.setDeckId(deck.id)
+                    // 导入 0 词说明词书数据有问题，绝不能切过去导致全空
+                    if (count > 0) prefs.setDeckId(deck.id)
                     refreshWidgets()
-                    onProgress("已导入 $count 词")
+                    onProgress(if (count > 0) "已导入 $count 词" else "导入失败：词书解析为 0 词")
                 }
                 is DeckDownloader.Result.Err -> onProgress(
                     if (r.kind == DeckDownloader.Result.Kind.LOGIN_PAGE) "镜像返回了登录页"
@@ -83,11 +135,18 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshWidgets() {
         lifecycleScope.launch {
-            val ids = androidx.glance.appwidget.GlanceAppWidgetManager(this@MainActivity)
-                .getGlanceIds(CrushWordWidget::class.java)
-            ids.forEach { CrushWordWidget().update(this@MainActivity, it) }
+            CrushWordWidgetReceiver.refreshAll(this@MainActivity)
             StackBrowseProvider.refreshAll(this@MainActivity)
         }
+    }
+
+    companion object {
+        /** 首页刷题用的虚拟 widgetId，与桌面实例和全屏 StudyActivity 隔离。 */
+        const val APP_STUDY_WIDGET_ID = 2_000_000
+        const val EXTRA_OPEN_BROWSE = "open_browse"
+        const val EXTRA_BROWSE_WORD_ID = "browse_word_id"
+        const val EXTRA_BROWSE_CATEGORY = "browse_category"
+        const val EXTRA_TARGET = "browse_target"   // study=刷词页, browse=速览页
     }
 }
 
@@ -97,6 +156,11 @@ private fun MainScreen(
     onImport: (DeckDownloader.DeckFile, (String) -> Unit) -> Unit,
     onPickJsonl: () -> Unit,
     importResult: String,
+    browseWordId: String?,
+    browseCategory: String?,
+    studyWordId: String?,
+    targetTab: Int,
+    browseRequestSeq: Long,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -105,16 +169,21 @@ private fun MainScreen(
     var decks by remember { mutableStateOf<List<DeckDownloader.DeckFile>>(emptyList()) }
     var installed by remember { mutableStateOf<List<DeckMeta>>(emptyList()) }
     var mastered by remember { mutableStateOf<List<Candidate>>(emptyList()) }
+    var starredWords by remember { mutableStateOf<List<Candidate>>(emptyList()) }
     var mirror by remember { mutableStateOf(MirrorMode.AUTO) }
     var interval by remember { mutableStateOf(IntervalMode.STANDARD) }
     var recheck by remember { mutableStateOf(true) }
     var stats by remember { mutableStateOf<Stats?>(null) }
+    var currentDeck by remember { mutableStateOf("") }
+    var downloadingDeck by remember { mutableStateOf<String?>(null) }
 
     fun refreshMeta() {
         scope.launch {
             val dao = WordDatabase.get(ctx).wordDao()
             installed = dao.allDeckMeta()
             mastered = DeckRepository.get(ctx).masteredWords()
+            starredWords = ProgressRepository.get(ctx).starredWords()
+            currentDeck = Preferences.get(ctx).deckId.first()
             mirror = Preferences.get(ctx).mirrorMode.first()
             interval = Preferences.get(ctx).intervalMode.first()
             recheck = Preferences.get(ctx).recheckEnabled.first()
@@ -123,15 +192,29 @@ private fun MainScreen(
     }
     LaunchedEffect(Unit) { refreshMeta() }
 
+    // 小组件卡片点击：seq 递增保证重复点同一词也能重新定位并切到目标页
+    LaunchedEffect(browseRequestSeq) {
+        if (browseRequestSeq > 0L) tab = targetTab
+    }
+
+    val tabs = listOf("刷词", "速览", "词库", "已掌握", "重点", "小组件", "统计", "设置")
+
     Scaffold(topBar = { TopAppBar(title = { Text("CrushWord") }) }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
             ScrollableTabRow(selectedTabIndex = tab) {
-                listOf("词库", "已掌握", "小组件", "统计", "设置").forEachIndexed { i, label ->
+                tabs.forEachIndexed { i, label ->
                     Tab(selected = tab == i, onClick = { tab = i; refreshMeta() }) { Text(label) }
                 }
             }
             when (tab) {
-                0 -> DeckTab(decks, installed, status, importResult,
+                0 -> HomeStudyTab(focusWordId = studyWordId, focusSeq = browseRequestSeq)
+                1 -> BrowseTab(
+                    targetWordId = browseWordId,
+                    targetCategoryKey = browseCategory,
+                    requestSeq = browseRequestSeq,
+                )
+                2 -> DeckTab(
+                    decks, installed, currentDeck, status, importResult, downloadingDeck,
                     onFetch = {
                         scope.launch {
                             status = "获取词库列表…"
@@ -141,16 +224,66 @@ private fun MainScreen(
                             }
                         }
                     },
-                    onDownload = { onImport(it) { s -> status = s } },
-                    onUse = { id -> scope.launch { Preferences.get(ctx).setDeckId(id); refreshMeta() } },
+                    onDownload = { deck ->
+                        downloadingDeck = deck.id
+                        onImport(deck) { s ->
+                            status = s
+                            if (s.startsWith("已导入") || s.contains("失败") || s.contains("登录页")) {
+                                downloadingDeck = null
+                                refreshMeta()
+                            }
+                        }
+                    },
+                    onUse = { id ->
+                        scope.launch {
+                            // 只允许切到数据完好的词书（deck_word 里有词），防止切到空壳
+                            val n = WordDatabase.get(ctx).wordDao().deckWordCount(id)
+                            if (n > 0) {
+                                Preferences.get(ctx).setDeckId(id)
+                                status = ""
+                            } else {
+                                status = "该词书数据缺失，请删除后重新下载"
+                            }
+                            refreshMeta()
+                            CrushWordWidgetReceiver.refreshAll(ctx)
+                            StackBrowseProvider.refreshAll(ctx)
+                        }
+                    },
+                    onDelete = { id ->
+                        scope.launch {
+                            DeckRepository.get(ctx).deleteDeck(id)
+                            // 删的是当前词书：回退到另一本已装词书，一本不剩就重导内置
+                            if (Preferences.get(ctx).deckId.first() == id) {
+                                val next = WordDatabase.get(ctx).wordDao().allDeckMeta().firstOrNull()?.deckId
+                                if (next != null) {
+                                    Preferences.get(ctx).setDeckId(next)
+                                } else {
+                                    DeckRepository.get(ctx).importBuiltinIfNeeded()
+                                }
+                            }
+                            refreshMeta()
+                            CrushWordWidgetReceiver.refreshAll(ctx)
+                            StackBrowseProvider.refreshAll(ctx)
+                        }
+                    },
                     onPickJsonl = onPickJsonl,
                 )
-                1 -> MasteredTab(mastered, onRestore = { id ->
+                3 -> MasteredTab(mastered, onRestore = { id ->
                     scope.launch { DeckRepository.get(ctx).restore(id); refreshMeta() }
                 })
-                2 -> WidgetManageScreen()
-                3 -> StatsScreen(stats)
-                4 -> SettingsTab(mirror, interval, recheck, status,
+                4 -> StarredTab(
+                    words = starredWords,
+                    onUnstar = { id ->
+                        scope.launch {
+                            ProgressRepository.get(ctx).toggleStar(id)
+                            refreshMeta()
+                            CrushWordWidgetReceiver.refreshAll(ctx)
+                        }
+                    },
+                )
+                5 -> WidgetManageScreen()
+                6 -> StatsScreen(stats)
+                7 -> SettingsTab(mirror, interval, recheck, status,
                     onMirror = { m -> scope.launch { Preferences.get(ctx).setMirror(m); mirror = m } },
                     onInterval = { v -> scope.launch { Preferences.get(ctx).setIntervalMode(v); interval = v } },
                     onRecheck = { on -> scope.launch { Preferences.get(ctx).setRecheckEnabled(on); recheck = on } },
@@ -161,55 +294,496 @@ private fun MainScreen(
     }
 }
 
+/** 首页：与桌面打分小组件同语义的四向滑动刷词。 */
+@Composable
+private fun HomeStudyTab(focusWordId: String?, focusSeq: Long) {
+    val ctx = LocalContext.current
+    val repo = remember { ProgressRepository.get(ctx) }
+    StudyCardScreen(
+        repo = repo, widgetId = MainActivity.APP_STUDY_WIDGET_ID, title = "刷词",
+        focusWordId = focusWordId, focusSeq = focusSeq,
+    )
+}
+
+/** 次页：与速览小组件一致的只读甩卡浏览，默认加载整本词书。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BrowseTab(
+    targetWordId: String?,
+    targetCategoryKey: String?,
+    requestSeq: Long,
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var category by remember { mutableStateOf(BrowseCategory.ALL) }
+    var cards by remember { mutableStateOf<List<Candidate>>(emptyList()) }
+    var index by remember { mutableIntStateOf(0) }
+    var direction by remember { mutableIntStateOf(1) }
+    var lastSwipe by remember { mutableLongStateOf(0L) }
+    var loading by remember { mutableStateOf(true) }
+    // 列表模式（默认）：上下滚动批量刷词；卡片模式：单卡甩/点翻页
+    var listMode by remember { mutableStateOf(true) }
+
+    // 单一加载入口：targetWordId 为空时普通加载；否则定位到该词（必要时回退分类）。
+    fun load(target: String?) {
+        scope.launch {
+            loading = true
+            val repo = ProgressRepository.get(ctx)
+            var list = repo.browse(category)
+            var found = if (target == null) 0 else list.indexOfFirst { it.wordId == target }
+            if (target != null && found < 0) {
+                val all = repo.browse(BrowseCategory.ALL)
+                val allFound = all.indexOfFirst { it.wordId == target }
+                if (allFound >= 0) { category = BrowseCategory.ALL; list = all; found = allFound }
+            }
+            if (target != null && found < 0) {
+                // 目标词已不在当前词库：单独取出来置顶展示，保证一定能看到那张卡
+                val single = repo.cardById(target)
+                if (single != null) { list = listOf(single); found = 0 }
+            }
+            cards = list
+            index = if (found >= 0) found else 0
+            loading = false
+        }
+    }
+    // 普通进入才走默认加载；带跳转参数时交给下面的 requestSeq 分支，避免两次加载竞态覆盖定位。
+    LaunchedEffect(Unit) { if (requestSeq <= 0L) load(null) }
+
+    // 小组件点击进来：先切到卡片所属分类，再按 wordId 精确定位。
+    LaunchedEffect(requestSeq) {
+        if (requestSeq <= 0L || targetWordId == null) return@LaunchedEffect
+        category = BrowseCategory.from(targetCategoryKey)
+        load(targetWordId)
+    }
+
+    fun step(delta: Int) {
+        if (cards.isEmpty()) return
+        lastSwipe = System.currentTimeMillis()
+        index = ((index + delta) % cards.size + cards.size) % cards.size
+    }
+
+    val currentCard = cards.getOrNull(index)
+    var starred by remember(index, currentCard?.wordId) {
+        mutableStateOf(false)
+    }
+    // 切卡或换列表后重查星标状态
+    LaunchedEffect(index, currentCard?.wordId) {
+        starred = currentCard?.let { ProgressRepository.get(ctx).isStarred(it.wordId) } ?: false
+    }
+
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("只读速览 · 滚动模式上下滑动批量刷词 / 卡片模式点屏甩卡翻页，均不改进度", style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+            BrowseCategory.entries.forEach { c ->
+                FilterChip(
+                    selected = c == category,
+                    onClick = { category = c; load(null) },
+                    label = { Text(c.label) },
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(
+                selected = listMode,
+                onClick = { listMode = true },
+                label = { Text("📋 滚动") },
+            )
+            Spacer(Modifier.width(8.dp))
+            FilterChip(
+                selected = !listMode,
+                onClick = { listMode = false },
+                label = { Text("🃏 卡片") },
+            )
+            Spacer(Modifier.width(16.dp))
+            Text("${if (cards.isEmpty()) 0 else index + 1} / ${cards.size}", style = MaterialTheme.typography.bodySmall)
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+            when {
+                loading -> CircularProgressIndicator()
+                cards.isEmpty() -> Text("该分类暂无单词", color = Color.Gray)
+                listMode -> LazyColumn(
+                    Modifier.fillMaxSize(),
+                    state = rememberLazyListState(),
+                ) {
+                    items(cards.size) { pos ->
+                        BrowseListRow(cards[pos])
+                        HorizontalDivider(color = Color(0xFF2A2F3B), thickness = 1.dp)
+                    }
+                }
+                else -> {
+                    // 快速连翻（距上次翻页 <300ms）跳过动画，保证连点/连甩不卡顿
+                    val fast = System.currentTimeMillis() - lastSwipe < 300L
+                    AnimatedContent(
+                        targetState = index,
+                        transitionSpec = {
+                            val slide = if (fast) snap<IntOffset>() else tween<IntOffset>(150)
+                            val fade = if (fast) snap<Float>() else tween<Float>(150)
+                            if (direction > 0) {
+                                (slideInVertically(slide) { it / 3 } + fadeIn(fade)) togetherWith
+                                    (slideOutVertically(slide) { -it / 3 } + fadeOut(fade))
+                            } else {
+                                (slideInVertically(slide) { -it / 3 } + fadeIn(fade)) togetherWith
+                                    (slideOutVertically(slide) { it / 3 } + fadeOut(fade))
+                            }
+                        },
+                        label = "browse_card",
+                    ) { pos ->
+                        val card = cards.getOrNull(pos)
+                        if (card != null) {
+                            BrowseCard(
+                                card = card,
+                                modifier = Modifier
+                                    // 点击左半屏上一张 / 右半屏下一张：最快的刷词方式
+                                    .pointerInput(cards.size) {
+                                        detectTapGestures { offset ->
+                                            if (offset.x < size.width / 2) {
+                                                direction = -1; step(-1)
+                                            } else {
+                                                direction = 1; step(1)
+                                            }
+                                        }
+                                    }
+                                    .pointerInput(Unit) {
+                                        detectDragGestures { change, drag ->
+                                            change.consume()
+                                            val (dx, dy) = drag
+                                            if (kotlin.math.abs(dy) >= kotlin.math.abs(dx) && kotlin.math.abs(dy) > 10) {
+                                                val now = System.currentTimeMillis()
+                                                if (now - lastSwipe < 150L) return@detectDragGestures
+                                                lastSwipe = now
+                                                direction = if (dy > 0) -1 else 1 // 上滑下一张，下滑上一张
+                                                step(if (dy > 0) 1 else -1)
+                                            }
+                                        }
+                                    },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (!listMode) {
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { direction = -1; step(-1) }) { Text("上一张") }
+                Spacer(Modifier.width(12.dp))
+                OutlinedButton(onClick = { direction = 1; step(1) }) { Text("下一张") }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = {
+                    currentCard?.let { com.crushword.study.TtsHolder.speakAsync(ctx, it.w) }
+                }) { Text("🔊 发音") }
+                Spacer(Modifier.width(12.dp))
+                OutlinedButton(onClick = {
+                    currentCard?.let { c ->
+                        scope.launch {
+                            starred = ProgressRepository.get(ctx).toggleStar(c.wordId)
+                        }
+                    }
+                }) {
+                    Text(if (starred) "★ 已标重点" else "☆ 标重点",
+                        color = if (starred) Color(0xFFFFD166) else Color.Unspecified)
+                }
+            }
+        }
+    }
+}
+
+/** 速览列表模式的一行：词 + 音标 + 释义，紧凑排布，一屏可见多张，滚动即批量刷词。 */
+@Composable
+private fun BrowseListRow(card: Candidate) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(card.w, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                if (card.ph.isNotBlank()) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(card.ph, color = Color(0xFF9AA4B8), fontSize = 12.sp)
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                card.d.replace('\n', ' '),
+                color = Color(0xFFB9C2D0), fontSize = 13.sp, maxLines = 2,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                "●".repeat(card.familiarity.coerceIn(0, 5)) + "○".repeat(5 - card.familiarity.coerceIn(0, 5)),
+                color = Color(0xFF8FB0FF), fontSize = 10.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BrowseCard(card: Candidate, modifier: Modifier = Modifier) {
+    Card(
+        modifier = modifier.fillMaxWidth(0.9f).height(300.dp),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF2A2F3B)),
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(card.w, color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Text(card.ph, color = Color(0xFF9AA4B8), fontSize = 15.sp)
+            Spacer(Modifier.height(16.dp))
+            Text(card.d, color = Color(0xFFE6E9F0), fontSize = 17.sp, textAlign = TextAlign.Center, maxLines = 5)
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "浏览模式 · 不计入进度  " +
+                    "●".repeat(card.familiarity) + "○".repeat(5 - card.familiarity),
+                color = Color(0xFF9AA4B8), fontSize = 12.sp,
+            )
+        }
+    }
+}
+
+/** 词库页：当前使用 + 已安装 + 在线词库（自动加载、搜索过滤、下载进度、删除）。 */
 @Composable
 private fun DeckTab(
-    decks: List<DeckDownloader.DeckFile>, installed: List<DeckMeta>, status: String, importResult: String,
-    onFetch: () -> Unit, onDownload: (DeckDownloader.DeckFile) -> Unit, onUse: (String) -> Unit,
+    decks: List<DeckDownloader.DeckFile>,
+    installed: List<DeckMeta>,
+    currentDeck: String,
+    status: String,
+    importResult: String,
+    downloadingDeck: String?,
+    onFetch: () -> Unit,
+    onDownload: (DeckDownloader.DeckFile) -> Unit,
+    onUse: (String) -> Unit,
+    onDelete: (String) -> Unit,
     onPickJsonl: () -> Unit,
 ) {
+    // 进入页面自动拉取在线列表（只拉一次）
+    LaunchedEffect(Unit) { if (decks.isEmpty()) onFetch() }
+
+    var query by remember { mutableStateOf("") }
+    var confirmDelete by remember { mutableStateOf<DeckMeta?>(null) }
+    val installedIds = remember(installed) { installed.map { it.deckId }.toSet() }
+    val filtered = remember(decks, query) {
+        if (query.isBlank()) decks
+        else decks.filter { it.name.contains(query, true) || it.id.contains(query, true) }
+    }
+
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Button(onClick = onFetch, modifier = Modifier.fillMaxWidth()) { Text("刷新在线词库") }
-        Text(status, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-        if (importResult.isNotBlank()) Text(importResult, style = MaterialTheme.typography.bodySmall)
+        // 当前使用
+        installed.firstOrNull { it.deckId == currentDeck }?.let { cur ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF24304A)),
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("当前使用", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8FB0FF))
+                    Spacer(Modifier.height(2.dp))
+                    Text(cur.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("共 ${cur.words} 词 · 安装于 ${java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(cur.installedAt))}",
+                        style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+
+        // 搜索 + 自定义导入
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("搜索在线词库") },
+                singleLine = true,
+            )
+            Spacer(Modifier.width(8.dp))
+            OutlinedButton(onClick = onPickJsonl) { Text("导入文件") }
+        }
+        if (importResult.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(importResult, style = MaterialTheme.typography.bodySmall, color = Color(0xFF8BC48B))
+        }
+        if (status.isNotBlank()) {
+            Text(status, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+        }
         Spacer(Modifier.height(8.dp))
-        Button(onClick = onPickJsonl, modifier = Modifier.fillMaxWidth()) { Text("导入自定义 JSONL/GZ 词库") }
-        Spacer(Modifier.height(12.dp))
-        Text("已安装", style = MaterialTheme.typography.titleMedium)
+
         LazyColumn(Modifier.weight(1f)) {
-            items(installed) { m ->
+            // 已安装
+            if (installed.isNotEmpty()) {
+                item {
+                    Text("已安装（${installed.size}）", style = MaterialTheme.typography.titleSmall,
+                        color = Color.Gray, modifier = Modifier.padding(vertical = 4.dp))
+                }
+                items(installed, key = { "inst_" + it.deckId }) { m ->
+                    val isCurrent = m.deckId == currentDeck
+                    ListItem(
+                        headlineContent = {
+                            Text(m.name + if (isCurrent) "  ✓ 使用中" else "",
+                                color = if (isCurrent) Color(0xFF8FB0FF) else Color.Unspecified)
+                        },
+                        supportingContent = { Text("${m.words} 词") },
+                        trailingContent = {
+                            Row {
+                                if (!isCurrent) TextButton(onClick = { onUse(m.deckId) }) { Text("使用") }
+                                if (!isCurrent) TextButton(onClick = { confirmDelete = m }) {
+                                    Text("删除", color = Color(0xFFE57373))
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+            // 在线词库
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)) {
+                    Text("在线词库", style = MaterialTheme.typography.titleSmall, color = Color.Gray)
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = onFetch) { Text("刷新", style = MaterialTheme.typography.labelSmall) }
+                }
+            }
+            if (decks.isEmpty()) {
+                item {
+                    Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(24.dp))
+                    }
+                }
+            } else if (filtered.isEmpty()) {
+                item { Text("没有匹配的词库", color = Color.Gray, modifier = Modifier.padding(16.dp)) }
+            }
+            items(filtered, key = { "online_" + it.id }) { d ->
+                val isInstalled = d.id in installedIds
+                val isDownloading = downloadingDeck == d.id
                 ListItem(
-                    headlineContent = { Text(m.name) },
-                    supportingContent = { Text("${m.words} 词 · ${m.variant}") },
-                    trailingContent = { TextButton(onClick = { onUse(m.deckId) }) { Text("使用") } },
+                    headlineContent = { Text(d.name) },
+                    supportingContent = { Text("${d.words} 词" + if (isInstalled) " · 已安装" else "") },
+                    trailingContent = {
+                        when {
+                            isDownloading -> Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(6.dp))
+                                Text("下载中", style = MaterialTheme.typography.labelSmall)
+                            }
+                            isInstalled -> Text("✓", color = Color(0xFF8BC48B))
+                            else -> TextButton(onClick = { onDownload(d) }) { Text("下载") }
+                        }
+                    },
                 )
             }
         }
-        Text("在线词库", style = MaterialTheme.typography.titleMedium)
-        LazyColumn(Modifier.weight(1f)) {
-            items(decks) { d ->
+    }
+
+    // 删除确认
+    confirmDelete?.let { m ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("删除词书？") },
+            text = { Text("将从设备移除「${m.name}」（${m.words} 词）。\n学习进度不会丢失（进度跨词书共享）。") },
+            confirmButton = {
+                TextButton(onClick = { onDelete(m.deckId); confirmDelete = null }) {
+                    Text("删除", color = Color(0xFFE57373))
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("取消") } },
+        )
+    }
+}
+
+@Composable
+private fun MasteredTab(words: List<Candidate>, onRestore: (String) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(words, query) {
+        if (query.isBlank()) words
+        else words.filter { it.w.contains(query, true) || it.d.contains(query, true) }
+    }
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("搜索单词或释义") },
+            singleLine = true,
+            trailingIcon = {
+                if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("清空") }
+            },
+        )
+        Spacer(Modifier.height(4.dp))
+        Text("共 ${filtered.size} 词", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+        if (filtered.isEmpty()) {
+            Box(Modifier.fillMaxSize(), Alignment.Center) {
+                Text(if (words.isEmpty()) "还没有已掌握的词" else "没有匹配的词", color = Color.Gray)
+            }
+            return@Column
+        }
+        LazyColumn {
+            items(filtered) { w ->
                 ListItem(
-                    headlineContent = { Text(d.name) },
-                    supportingContent = { Text("${d.words} 词 · ${d.variant}") },
-                    trailingContent = { TextButton(onClick = { onDownload(d) }) { Text("下载") } },
+                    headlineContent = { Text(w.w) },
+                    supportingContent = { Text(w.d, maxLines = 2) },
+                    trailingContent = { TextButton(onClick = { onRestore(w.wordId) }) { Text("恢复复习") } },
                 )
             }
         }
     }
 }
 
+/** 重点词（⭐）Tab：列表 + 搜索 + 取消重点 + 发音。 */
 @Composable
-private fun MasteredTab(words: List<Candidate>, onRestore: (String) -> Unit) {
-    if (words.isEmpty()) {
-        Box(Modifier.fillMaxSize(), Alignment.Center) { Text("还没有已掌握的词", color = Color.Gray) }
-        return
+private fun StarredTab(words: List<Candidate>, onUnstar: (String) -> Unit) {
+    val ctx = LocalContext.current
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(words, query) {
+        if (query.isBlank()) words
+        else words.filter { it.w.contains(query, true) || it.d.contains(query, true) }
     }
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp)) {
-        items(words) { w ->
-            ListItem(
-                headlineContent = { Text(w.w) },
-                supportingContent = { Text(w.d) },
-                trailingContent = { TextButton(onClick = { onRestore(w.wordId) }) { Text("恢复复习") } },
-            )
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("搜索单词或释义") },
+            singleLine = true,
+            trailingIcon = {
+                if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("清空") }
+            },
+        )
+        Spacer(Modifier.height(4.dp))
+        Text("共 ${filtered.size} 词", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+        if (filtered.isEmpty()) {
+            Box(Modifier.fillMaxSize(), Alignment.Center) {
+                Text(
+                    if (words.isEmpty()) "还没有重点词：刷词卡片或小组件里点 ⭐ 标记"
+                    else "没有匹配的词",
+                    color = Color.Gray,
+                )
+            }
+            return@Column
+        }
+        LazyColumn {
+            items(filtered) { w ->
+                ListItem(
+                    headlineContent = { Text(w.w) },
+                    supportingContent = { Text(w.d, maxLines = 2) },
+                    trailingContent = {
+                        Row {
+                            TextButton(onClick = {
+                                com.crushword.study.TtsHolder.speakAsync(ctx, w.w)
+                            }) { Text("🔊") }
+                            TextButton(onClick = { onUnstar(w.wordId) }) { Text("取消") }
+                        }
+                    },
+                )
+            }
         }
     }
 }

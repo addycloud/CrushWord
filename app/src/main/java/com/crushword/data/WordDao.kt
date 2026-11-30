@@ -40,11 +40,19 @@ interface WordDao {
      * 这样抽取时可用 INNER JOIN，不必 LEFT JOIN，也不会出现有词无进度的空卡。
      */
     @Query("""
-        INSERT OR IGNORE INTO word_progress(wordId, familiarity, status, dueAt, cooldownUntil, lastSeenSessionAt, updatedAt)
-        SELECT dw.wordId, 0, 'LEARNING', dw.dueAtOrder, 0, 0, :now
+        INSERT OR IGNORE INTO word_progress(wordId, familiarity, status, dueAt, cooldownUntil, lastSeenSessionAt, updatedAt, starred)
+        SELECT dw.wordId, 0, 'LEARNING', dw.dueAtOrder, 0, 0, :now, 0
         FROM deck_word dw WHERE dw.deckId = :deckId
     """)
     suspend fun presetProgressForDeck(deckId: String, now: Long)
+
+    /** 自愈：为所有已装词书补齐缺失的进度行（v3 迁移用，幂等）。 */
+    @Query("""
+        INSERT OR IGNORE INTO word_progress(wordId, familiarity, status, dueAt, cooldownUntil, lastSeenSessionAt, updatedAt, starred)
+        SELECT dw.wordId, 0, 'LEARNING', dw.dueAtOrder, 0, 0, :now, 0
+        FROM deck_word dw
+    """)
+    suspend fun presetProgressForAllDecks(now: Long)
 
     @Query("DELETE FROM deck_word WHERE deckId = :deckId")
     suspend fun clearDeckWords(deckId: String)
@@ -60,6 +68,9 @@ interface WordDao {
 
     @Query("SELECT * FROM deck_meta WHERE deckId = :deckId")
     suspend fun deckMeta(deckId: String): DeckMeta?
+
+    @Query("DELETE FROM deck_meta WHERE deckId = :deckId")
+    suspend fun deleteDeckMeta(deckId: String)
 
     @Query("SELECT COUNT(*) FROM deck_word WHERE deckId = :deckId")
     suspend fun deckWordCount(deckId: String): Int
@@ -149,6 +160,22 @@ interface WordDao {
     """)
     suspend fun masteredWords(limit: Int = 500): List<Candidate>
 
+    // ---------- 重点词（⭐） ----------
+
+    @Query("UPDATE word_progress SET starred = :starred, updatedAt = :now WHERE wordId = :wordId")
+    suspend fun setStarred(wordId: String, starred: Int, now: Long)
+
+    @Query("""
+        SELECT e.wordId, e.w, e.ph, e.pos, e.d,
+               p.familiarity, p.status, p.dueAt
+        FROM word_progress p JOIN word_entry e ON e.wordId = p.wordId
+        WHERE p.starred = 1 ORDER BY p.updatedAt DESC LIMIT :limit
+    """)
+    suspend fun starredWords(limit: Int = 2000): List<Candidate>
+
+    @Query("SELECT starred FROM word_progress WHERE wordId = :wordId")
+    suspend fun starredOf(wordId: String): Int?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addLog(log: ReviewLog)
 
@@ -190,12 +217,61 @@ interface WordDao {
     """)
     suspend fun browseCards(deckId: String, category: String, now: Long, limit: Int): List<Candidate>
 
+    /**
+     * 全部词库：按词书内词频顺序返回，尽量覆盖整本词书。
+     * load 一次后 StackView/速览页本地翻卡，不再反复查库。
+     */
+    @Query("""
+        SELECT e.wordId, e.w, e.ph, e.pos, e.d,
+               p.familiarity, p.status, p.dueAt
+        FROM deck_word dw
+        JOIN word_entry e ON e.wordId = dw.wordId
+        JOIN word_progress p ON p.wordId = dw.wordId
+        WHERE dw.deckId = :deckId
+        ORDER BY dw.i ASC LIMIT :limit
+    """)
+    suspend fun browseAllCards(deckId: String, limit: Int): List<Candidate>
+
+    /** 按序号取浏览卡（速览小组件经典渲染路径用，一次只取 1 条，不再整叠装载）。 */
+    @Query("""
+        SELECT e.wordId, e.w, e.ph, e.pos, e.d,
+               p.familiarity, p.status, p.dueAt
+        FROM deck_word dw
+        JOIN word_entry e ON e.wordId = dw.wordId
+        JOIN word_progress p ON p.wordId = dw.wordId
+        WHERE dw.deckId = :deckId AND (
+          (:category = 'all') OR
+          (:category = 'unfamiliar' AND p.familiarity <= 1 AND p.status != 'MASTERED') OR
+          (:category = 'unknown'    AND p.familiarity = 0  AND p.status != 'MASTERED') OR
+          (:category = 'due'        AND p.dueAt <= :now    AND p.status != 'MASTERED') OR
+          (:category = 'mastered'   AND p.status = 'MASTERED')
+        )
+        ORDER BY CASE WHEN :category = 'all' THEN dw.i ELSE p.familiarity END ASC, p.dueAt ASC
+        LIMIT 1 OFFSET :index
+    """)
+    suspend fun browseCardAt(deckId: String, category: String, now: Long, index: Int): Candidate?
+
+    /** 浏览集合总数（速览小组件显示 i/n 与边界判断）。 */
+    @Query("""
+        SELECT COUNT(*) FROM deck_word dw
+        JOIN word_progress p ON p.wordId = dw.wordId
+        WHERE dw.deckId = :deckId AND (
+          (:category = 'all') OR
+          (:category = 'unfamiliar' AND p.familiarity <= 1 AND p.status != 'MASTERED') OR
+          (:category = 'unknown'    AND p.familiarity = 0  AND p.status != 'MASTERED') OR
+          (:category = 'due'        AND p.dueAt <= :now    AND p.status != 'MASTERED') OR
+          (:category = 'mastered'   AND p.status = 'MASTERED')
+        )
+    """)
+    suspend fun browseCount(deckId: String, category: String, now: Long): Int
+
     // ---------- 统计 ----------
 
     @Query("SELECT COUNT(*) FROM word_progress WHERE status = 'MASTERED'")
     suspend fun countMastered(): Int
 
-    @Query("SELECT COUNT(*) FROM word_progress WHERE status != 'MASTERED'")
+    /** 学习中 = 非掌握且已至少复习过一次（familiarity > 0），与"陌生"互斥。 */
+    @Query("SELECT COUNT(*) FROM word_progress WHERE status != 'MASTERED' AND familiarity > 0")
     suspend fun countLearning(): Int
 
     @Query("SELECT COUNT(*) FROM word_progress WHERE familiarity = 0 AND status != 'MASTERED'")
@@ -204,8 +280,8 @@ interface WordDao {
     @Query("SELECT action, COUNT(*) AS n FROM review_log GROUP BY action")
     suspend fun actionCounts(): List<ActionCount>
 
-    @Query("SELECT at FROM review_log ORDER BY at DESC LIMIT 500")
-    suspend fun recentReviewTimes(): List<Long>
+    @Query("SELECT at FROM review_log WHERE at >= :since ORDER BY at ASC")
+    suspend fun reviewTimesSince(since: Long): List<Long>
 
     @Query("SELECT w.wordId, w.ex FROM word_entry w WHERE w.wordId IN (:ids)")
     suspend fun exchanges(ids: Set<String>): List<ExchangeRow>

@@ -25,15 +25,27 @@ DECKS_DIR = os.path.join(ROOT, "decks")
 ASSETS_DIR = os.path.join(ROOT, "app", "src", "main", "assets", "decks")
 MANIFEST = os.path.join(ROOT, "manifest.json")
 
-# 预设词书：tag -> 词条数上限（None = 全取）
+# 预设词书：mode=tag 按考试标签取；mode=oxford 牛津3000标记；mode=collins 柯林斯星级
 PRESETS = {
-    "ecdict_gk_3677": {"tag": "gk", "limit": 3677, "name": "高考核心 3677"},
-    "ecdict_cet4": {"tag": "cet4", "limit": None, "name": "四级核心"},
-    "ecdict_cet6": {"tag": "cet6", "limit": None, "name": "六级核心"},
-    "ecdict_ielts": {"tag": "ielts", "limit": None, "name": "雅思核心"},
-    "ecdict_toefl": {"tag": "toefl", "limit": None, "name": "托福核心"},
-    "ecdict_gre": {"tag": "gre", "limit": None, "name": "GRE 核心"},
+    "ecdict_zk_1603": {"mode": "tag", "tag": "zk", "limit": None, "name": "中考核心"},
+    "ecdict_gk_3677": {"mode": "tag", "tag": "gk", "limit": 3677, "name": "高考核心 3677"},
+    "ecdict_cet4": {"mode": "tag", "tag": "cet4", "limit": None, "name": "四级核心"},
+    "ecdict_cet6": {"mode": "tag", "tag": "cet6", "limit": None, "name": "六级核心"},
+    "ecdict_ky": {"mode": "tag", "tag": "ky", "limit": None, "name": "考研核心"},
+    "ecdict_ielts": {"mode": "tag", "tag": "ielts", "limit": None, "name": "雅思核心"},
+    "ecdict_toefl": {"mode": "tag", "tag": "toefl", "limit": None, "name": "托福核心"},
+    "ecdict_gre": {"mode": "tag", "tag": "gre", "limit": None, "name": "GRE 核心"},
+    # 牛津 3000（oxford 标记，多词性合并后约 3 千）：日常通用高频，适合工作场景
+    "ecdict_oxford3000": {"mode": "oxford", "limit": None, "name": "牛津 3000 核心"},
+    # 柯林斯 3-5 星（COBUILD 高频）：五星最常用 -> 三星，商务/书面通用
+    "ecdict_collins_high": {"mode": "collins", "min_star": 3, "limit": None, "name": "柯林斯高频核心"},
+    # 常用词组/固定搭配：ECDICT 词组无频率，用"构成词均为高频词"代理筛选
+    "ecdict_phrases_3000": {"mode": "phrase", "limit": 3000, "name": "常用词组 3000"},
 }
+# 词组筛选参数：组成词必须全部在 COCA 前 HIGH_FREQ_CUT 的单词表内
+HIGH_FREQ_CUT = 8000
+PHRASE_MIN_TOKENS, PHRASE_MAX_TOKENS = 2, 4
+PHRASE_MAX_CHARS = 32
 MINI_LIMIT = 500  # 内置兜底：取主词书前 500 高频词
 
 # 变形词代码：ECDICT exchange 字段
@@ -86,17 +98,112 @@ def parse_exchange(raw: str) -> dict:
     return ex
 
 
-def load_rows(csv_path: str, tag: str, limit):
-    """按 tag 过滤 + 频率升序排序 + 大小写归一化去重（只合并纯大小写变体）。"""
+def build_highfreq_set(csv_path: str) -> set:
+    """COCA 前 HIGH_FREQ_CUT 的单词（frq 字段是排名，数值越小越常用）。"""
+    out = set()
+    with open(csv_path, "r", encoding="utf-8", errors="ignore", newline="") as f:
+        for row in csv.DictReader(f):
+            word = (row.get("word") or "").strip()
+            if not word or " " in word:
+                continue
+            v = (row.get("frq") or "").strip()
+            if v.isdigit() and 0 < int(v) <= HIGH_FREQ_CUT:
+                out.add(word.lower())
+    return out
+
+
+def load_phrases(csv_path: str, limit: int):
+    """
+    常用词组筛选（ECDICT 词组条目无 frq/标签，用代理策略保证"常用"）：
+    1. 2-4 个词、总长 <=32 字符、纯小写开头（排除专名开头）；
+    2. 每个组成词都在 COCA 前 8000 高频单词表内；
+    3. 必须有中文释义，排除专名类释义（[人名]/[地名]/[姓氏] 等）；
+    4. 排序键 = 组成词中最小 frq（越小说明越核心），去重后取前 limit。
+    """
+    # 单遍建立 token -> frq 排名映射（只留 HIGH_FREQ_CUT 内的）
+    frq_map = {}
+    with open(csv_path, "r", encoding="utf-8", errors="ignore", newline="") as f:
+        for row in csv.DictReader(f):
+            w = (row.get("word") or "").strip()
+            if not w or " " in w:
+                continue
+            v = (row.get("frq") or "").strip()
+            if v.isdigit() and 0 < int(v) <= HIGH_FREQ_CUT and w.lower() not in frq_map:
+                frq_map[w.lower()] = int(v)
+
     by_id = {}
+    with open(csv_path, "r", encoding="utf-8", errors="ignore", newline="") as f:
+        for row in csv.DictReader(f):
+            word = (row.get("word") or "").strip()
+            if not word or word[0].isupper():
+                continue
+            tokens = word.split()
+            if not (PHRASE_MIN_TOKENS <= len(tokens) <= PHRASE_MAX_TOKENS):
+                continue
+            if len(word) > PHRASE_MAX_CHARS:
+                continue
+            # 组成词归一化后必须全为高频词
+            frqs = []
+            ok = True
+            for t in tokens:
+                tl = re.sub(r"[^a-z'\-]", "", t.lower())
+                r = frq_map.get(tl)
+                if r is None:
+                    ok = False
+                    break
+                frqs.append(r)
+            if not ok:
+                continue
+            d = clean_def(row.get("translation", ""))
+            if not d or any(k in d for k in ("[人名]", "[地名]", "[姓氏]")):
+                continue
+            wid = word.lower()
+            if wid in by_id:
+                continue
+            by_id[wid] = {
+                "wordId": wid, "w": word, "ph": "", "pos": "", "d": d,
+                "tags": [], "frq": 0, "collins": 0, "ox": 0, "ex": {}, "_frqs": frqs,
+            }
+    # 排序：排除功能词（frq<=100 的 the/of/in 等虚词，区分度为零），
+    # 按"实词组成词的最小 frq"升序——常用实词搭配排最前
+    FUNC_FRQ = 100
+    rows = []
+    for r in by_id.values():
+        content = [f for f in r.pop("_frqs") if f > FUNC_FRQ]
+        r["frq"] = min(content) if content else 10**9
+        rows.append(r)
+    rows.sort(key=lambda r: (r["frq"], r["wordId"]))
+    return rows[:limit]
+
+
+def load_rows(csv_path: str, cfg: dict):
+    """按 cfg.mode 过滤 + 频率升序排序 + 大小写归一化去重（只合并纯大小写变体）。"""
+    tag = cfg.get("tag")
+    mode = cfg.get("mode", "tag")
+    limit = cfg.get("limit")
+    by_id = {}
+    if mode == "phrase":
+        return load_phrases(csv_path, limit or 3000)
     with open(csv_path, "r", encoding="utf-8", errors="ignore", newline="") as f:
         reader = csv.DictReader(f)
         for row in reader:
-            tags = parse_tags(row.get("tag", ""))
-            if tag not in tags:
-                continue
             word = (row.get("word") or "").strip()
             if not word:
+                continue
+            if mode == "tag":
+                tags = parse_tags(row.get("tag", ""))
+                if tag not in tags:
+                    continue
+            elif mode == "oxford":
+                if (row.get("oxford") or "").strip() not in ("1", "2", "3"):
+                    continue
+                tags = parse_tags(row.get("tag", ""))
+            elif mode == "collins":
+                c = (row.get("collins") or "").strip()
+                if not c.isdigit() or int(c) < cfg.get("min_star", 3):
+                    continue
+                tags = parse_tags(row.get("tag", ""))
+            else:
                 continue
             wid = word.lower()
             d = clean_def(row.get("translation", "")) or clean_def(row.get("definition", ""))
@@ -168,9 +275,9 @@ def build(csv_path: str):
     entries = []
 
     for deck_id, cfg in PRESETS.items():
-        rows = load_rows(csv_path, cfg["tag"], cfg["limit"])
+        rows = load_rows(csv_path, cfg)
         if not rows:
-            print(f"[跳过] {deck_id}: tag={cfg['tag']} 无词条")
+            print(f"[跳过] {deck_id}: mode={cfg['mode']} tag={cfg.get('tag')} 无词条")
             continue
         text = to_jsonl(rows)
         gz_path = os.path.join(DECKS_DIR, f"{deck_id}.jsonl.gz")
