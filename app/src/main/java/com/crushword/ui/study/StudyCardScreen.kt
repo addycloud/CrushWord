@@ -31,8 +31,8 @@ import com.crushword.widget.browse.StackBrowseProvider
 import kotlinx.coroutines.launch
 
 /**
- * 刷题卡：APP 首页与桌面打分小组件共用同一套 ProgressRepository 语义。
- * APP 内只用四向滑动，不带打分按钮；卡片四周直接标出方向含义。
+ * 刷题卡：APP 首页与桌面打分小组件共用同一套 ProgressRepository 语义与操作逻辑。
+ * APP 内与小组件一致：点击四向按钮打分（↓陌生 ←生疏 →熟悉 ↑掌握），卡片按动作方向飞出。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -144,33 +144,10 @@ private fun StudyCardBody(
         return
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("在卡片上四向滑动，方向即打分", color = Color(0xFF9AA4B8), fontSize = 13.sp)
+        Text("点击下方按钮打分，与小组件操作一致", color = Color(0xFF9AA4B8), fontSize = 13.sp)
         Spacer(Modifier.height(8.dp))
 
         Box(Modifier.fillMaxWidth(0.96f).height(390.dp), Alignment.Center) {
-            Text(
-                "↑ 上滑 · 掌握",
-                modifier = Modifier.align(Alignment.TopCenter),
-                color = Color(0xFF818CF8), fontSize = 15.sp, fontWeight = FontWeight.Bold,
-            )
-            Text(
-                "↓ 下滑 · 陌生",
-                modifier = Modifier.align(Alignment.BottomCenter),
-                color = Color(0xFFF87171), fontSize = 15.sp, fontWeight = FontWeight.Bold,
-            )
-            Text(
-                "←\n左滑\n生疏",
-                modifier = Modifier.align(Alignment.CenterStart).width(56.dp),
-                color = Color(0xFFFBBF24), fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                "→\n右滑\n熟悉",
-                modifier = Modifier.align(Alignment.CenterEnd).width(56.dp),
-                color = Color(0xFF4ADE80), fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-            )
-
             AnimatedContent(
                 targetState = card,
                 transitionSpec = {
@@ -196,18 +173,7 @@ private fun StudyCardBody(
                 Card(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 60.dp, vertical = 34.dp)
-                        .pointerInput(Unit) {
-                            detectDragGestures { change, drag ->
-                                change.consume()
-                                val (dx, dy) = drag
-                                if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
-                                    if (dx > 0) onAct("right") else onAct("left")
-                                } else {
-                                    if (dy > 0) onAct("down") else onAct("up")
-                                }
-                            }
-                        },
+                        .padding(horizontal = 60.dp, vertical = 34.dp),
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = Color(0xFF2A2F3B)),
                 ) {
@@ -256,11 +222,25 @@ private fun StudyCardBody(
             Text(feedback, color = Color(0xFFFFD166), fontSize = 14.sp)
         }
         Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-            Text("← 生疏", color = Color(0xFFFBBF24), fontSize = 13.sp)
-            Text("→ 熟悉", color = Color(0xFF4ADE80), fontSize = 13.sp)
-            Text("↑ 掌握", color = Color(0xFF818CF8), fontSize = 13.sp)
-            Text("↓ 陌生", color = Color(0xFFF87171), fontSize = 13.sp)
+        // 四向打分按钮：与小组件完全同款（布局/文案/配色一一对应）
+        Row(
+            Modifier.fillMaxWidth(0.96f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val btns = listOf(
+                Triple("down", "陌生", Color(0xFFB91C1C)),
+                Triple("left", "生疏", Color(0xFFB45309)),
+                Triple("right", "熟悉", Color(0xFF15803D)),
+                Triple("up", "掌握", Color(0xFF4338CA)),
+            )
+            btns.forEach { (action, label, color) ->
+                Button(
+                    onClick = { onAct(action) },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = Color.White),
+                    contentPadding = PaddingValues(0.dp),
+                ) { Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+            }
         }
     }
 }
