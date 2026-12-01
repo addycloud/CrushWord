@@ -18,7 +18,20 @@ import kotlinx.coroutines.launch
 
 data class WidgetInstance(val id: Int, val type: String)
 
-/** 小组件管理：列出两类已添加实例，支持配置（E）/刷新。 */
+/** 调系统 requestPinAppWidget 直接把小组件钉到桌面；启动器不支持时返回 false。 */
+private fun pinToHome(context: Context, provider: Class<*>, label: String) {
+    val manager = AppWidgetManager.getInstance(context)
+    val ok = runCatching {
+        manager.requestPinAppWidget(ComponentName(context, provider), null, null)
+    }.getOrDefault(false)
+    android.widget.Toast.makeText(
+        context,
+        if (ok) "$label 已请求添加到桌面，请在桌面确认" else "当前桌面启动器不支持一键添加，请长按桌面空白处手动添加",
+        android.widget.Toast.LENGTH_LONG,
+    ).show()
+}
+
+/** 小组件管理：一键添加到桌面 + 列出两类已添加实例，支持外观（E）/配置/刷新。 */
 @Composable
 fun WidgetManageScreen() {
     val context = LocalContext.current
@@ -32,10 +45,36 @@ fun WidgetManageScreen() {
         instances = score.map { WidgetInstance(it, "score") } + browse.map { WidgetInstance(it, "browse") }
     }
     LaunchedEffect(Unit) { refresh() }
+    // 桌面确认添加/删除实例后回到本页时自动刷新列表
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) refresh()
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("在桌面长按空白处添加小组件。每个实例可单独设置外观（颜色 / 透明度）：", style = MaterialTheme.typography.bodyMedium)
-        Spacer(Modifier.height(16.dp))
+        Text("添加小组件到桌面：", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { pinToHome(context, com.crushword.widget.CrushWordWidgetReceiver::class.java, "打分小组件") },
+                modifier = Modifier.weight(1f),
+            ) { Text("＋ 打分组件") }
+            Button(
+                onClick = { pinToHome(context, StackBrowseProvider::class.java, "速览小组件") },
+                modifier = Modifier.weight(1f),
+            ) { Text("＋ 速览组件") }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "部分桌面（如 Microsoft Launcher）可能弹出确认框，点桌面上的确认即可；若启动器不支持一键添加，可长按桌面空白处 → 小组件手动添加。已添加实例可单独设置外观（颜色 / 透明度）：",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(12.dp))
         if (instances.isEmpty()) {
             Text("本机暂无已添加的小组件", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
