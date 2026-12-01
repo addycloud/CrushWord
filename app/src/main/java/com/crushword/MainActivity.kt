@@ -503,7 +503,9 @@ private fun BrowseListRow(card: Candidate) {
     ) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(card.w, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Text(card.w, color = Color.White,
+                    fontSize = com.crushword.ui.WordFont.size(card.w, 20f, min = 14f).sp,
+                    fontWeight = FontWeight.SemiBold)
                 if (card.ph.isNotBlank()) {
                     Spacer(Modifier.width(8.dp))
                     Text(card.ph, color = Color(0xFF9AA4B8), fontSize = 12.sp)
@@ -537,7 +539,9 @@ private fun BrowseCard(card: Candidate, modifier: Modifier = Modifier) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Text(card.w, color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Bold)
+            Text(card.w, color = Color.White,
+                fontSize = com.crushword.ui.WordFont.size(card.w, 36f, min = 16f).sp,
+                fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
             Text(card.ph, color = Color(0xFF9AA4B8), fontSize = 15.sp)
             Spacer(Modifier.height(16.dp))

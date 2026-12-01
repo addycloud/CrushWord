@@ -139,7 +139,7 @@ class CrushWordWidgetReceiver : AppWidgetProvider() {
             }
 
             applyTheme(rv, theme)
-            applySize(rv, context, widgetId)
+            applySize(rv, context, widgetId, card?.w)
 
             // 释义太长时缩小字号并截断，保证按钮区域不被挤占（须在 applySize 之后，避免被覆盖）
             val defLen = card?.d?.length ?: 0
@@ -206,7 +206,7 @@ class CrushWordWidgetReceiver : AppWidgetProvider() {
             }
         }
 
-        private fun applySize(rv: RemoteViews, context: Context, widgetId: Int) {
+        private fun applySize(rv: RemoteViews, context: Context, widgetId: Int, word: String?) {
             val options = runCatching {
                 AppWidgetManager.getInstance(context).getAppWidgetOptions(widgetId)
             }.getOrNull()
@@ -215,7 +215,12 @@ class CrushWordWidgetReceiver : AppWidgetProvider() {
             val compact = minW < 220 || minH < 140
             val tiny = minH < 110
             val micro = minH < 90
-            rv.setFloat(R.id.score_word, "setTextSize", if (tiny) 15f else if (compact) 18f else 22f)
+            // 单词/词组：按长度自适应缩字（词组越长字号越小），并限 3 行
+            rv.setFloat(
+                R.id.score_word, "setTextSize",
+                com.crushword.ui.WordFont.size(word ?: "", if (tiny) 15f else if (compact) 18f else 22f, min = 11f),
+            )
+            rv.setInt(R.id.score_word, "setMaxLines", 3)
             rv.setFloat(R.id.score_ph, "setTextSize", if (compact) 10f else 11f)
             rv.setFloat(R.id.score_def, "setTextSize", if (tiny) 10f else if (compact) 11f else 13f)
             rv.setFloat(R.id.score_fam, "setTextSize", if (compact) 10f else 11f)

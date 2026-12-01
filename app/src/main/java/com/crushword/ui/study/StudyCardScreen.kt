@@ -216,7 +216,9 @@ private fun StudyCardBody(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Text(target.w, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                        Text(target.w, color = Color.White,
+                            fontSize = com.crushword.ui.WordFont.size(target.w, 34f, min = 15f).sp,
+                            fontWeight = FontWeight.Bold, lineHeight = com.crushword.ui.WordFont.size(target.w, 40f, min = 19f).sp)
                         Spacer(Modifier.height(6.dp))
                         Text(target.ph, color = Color(0xFF9AA4B8), fontSize = 15.sp)
                         Spacer(Modifier.height(14.dp))

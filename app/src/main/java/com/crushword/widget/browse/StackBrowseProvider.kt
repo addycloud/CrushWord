@@ -208,7 +208,13 @@ class StackBrowseProvider : AppWidgetProvider() {
             val minH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 160) ?: 160
             val tiny = minH < 110
             val micro = minH < 90
-            rv.setFloat(R.id.stack_word, "setTextSize", if (tiny) 16f else if (minH < 150) 20f else 24f)
+            // 单词/词组：按长度自适应缩字（词组越长字号越小），并限 3 行
+            val wordBase = if (tiny) 16f else if (minH < 150) 20f else 24f
+            rv.setFloat(
+                R.id.stack_word, "setTextSize",
+                com.crushword.ui.WordFont.size(card?.w ?: "", wordBase, min = 11f),
+            )
+            rv.setInt(R.id.stack_word, "setMaxLines", 3)
             rv.setFloat(R.id.stack_ph, "setTextSize", if (tiny) 9f else 11f)
             rv.setFloat(R.id.stack_title, "setTextSize", if (tiny) 10f else 12f)
             if (micro) {
