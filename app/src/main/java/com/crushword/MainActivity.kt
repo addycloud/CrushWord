@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -176,6 +177,12 @@ private fun MainScreen(
     var stats by remember { mutableStateOf<Stats?>(null) }
     var currentDeck by remember { mutableStateOf("") }
     var downloadingDeck by remember { mutableStateOf<String?>(null) }
+    // 速览页状态提升到主页面：切 Tab 离开再回来时保留滚动位置/分类/模式。
+    val browseUi = remember { BrowseUiState() }
+    var browseRefreshSeq by remember { mutableIntStateOf(0) }
+    // 速览点词 → 刷词页定位：用递增 seq 保证重复点同一词也能重新聚焦。
+    var studyJump by remember { mutableStateOf<Pair<String, Long>?>(null) }
+    var jumpSeq by remember { mutableLongStateOf(0L) }
 
     fun refreshMeta() {
         scope.launch {
@@ -203,15 +210,29 @@ private fun MainScreen(
         Column(Modifier.fillMaxSize().padding(pad)) {
             ScrollableTabRow(selectedTabIndex = tab) {
                 tabs.forEachIndexed { i, label ->
-                    Tab(selected = tab == i, onClick = { tab = i; refreshMeta() }) { Text(label) }
+                    Tab(selected = tab == i, onClick = {
+                        tab = i
+                        if (i == 1) browseRefreshSeq++ else if (i == 0) studyJump = null
+                        refreshMeta()
+                    }) { Text(label) }
                 }
             }
             when (tab) {
-                0 -> HomeStudyTab(focusWordId = studyWordId, focusSeq = browseRequestSeq)
+                0 -> HomeStudyTab(
+                    focusWordId = studyJump?.first ?: studyWordId,
+                    focusSeq = studyJump?.second ?: browseRequestSeq,
+                )
                 1 -> BrowseTab(
+                    ui = browseUi,
                     targetWordId = browseWordId,
                     targetCategoryKey = browseCategory,
                     requestSeq = browseRequestSeq,
+                    refreshSeq = browseRefreshSeq,
+                    onOpenInStudy = { wordId ->
+                        jumpSeq += 1
+                        studyJump = wordId to jumpSeq
+                        tab = 0
+                    },
                 )
                 2 -> DeckTab(
                     decks, installed, currentDeck, status, importResult, downloadingDeck,
@@ -305,80 +326,109 @@ private fun HomeStudyTab(focusWordId: String?, focusSeq: Long) {
     )
 }
 
-/** 次页：与速览小组件一致的只读甩卡浏览，默认加载整本词书。 */
+/** 速览页状态：由主页面持有，切 Tab 不丢失滚动位置与分类/模式。 */
+private class BrowseUiState {
+    var category by mutableStateOf(BrowseCategory.ALL)
+    var cards by mutableStateOf<List<Candidate>>(emptyList())
+    var index by mutableIntStateOf(0)
+    var listMode by mutableStateOf(true)      // true=滚动列表，false=单卡
+    var loading by mutableStateOf(true)
+    val listState = LazyListState()
+}
+
+/** 次页：与速览小组件一致的只读浏览，支持滚动/卡片双模式，点击词进入刷词页。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BrowseTab(
+    ui: BrowseUiState,
     targetWordId: String?,
     targetCategoryKey: String?,
     requestSeq: Long,
+    refreshSeq: Int,
+    onOpenInStudy: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var category by remember { mutableStateOf(BrowseCategory.ALL) }
-    var cards by remember { mutableStateOf<List<Candidate>>(emptyList()) }
-    var index by remember { mutableIntStateOf(0) }
     var direction by remember { mutableIntStateOf(1) }
     var lastSwipe by remember { mutableLongStateOf(0L) }
-    var loading by remember { mutableStateOf(true) }
-    // 列表模式（默认）：上下滚动批量刷词；卡片模式：单卡甩/点翻页
-    var listMode by remember { mutableStateOf(true) }
 
-    // 单一加载入口：targetWordId 为空时普通加载；否则定位到该词（必要时回退分类）。
-    fun load(target: String?) {
+    // 单一加载入口：target 为空时普通加载；keepPosition 时按"当前可见词"回填位置（不丢滚动）。
+    fun load(target: String?, keepPosition: Boolean = false) {
         scope.launch {
-            loading = true
+            val anchorId = if (keepPosition) {
+                (ui.cards.getOrNull(ui.listState.firstVisibleItemIndex)
+                    ?: ui.cards.getOrNull(ui.index))?.wordId
+            } else null
+            val firstIdx = ui.listState.firstVisibleItemIndex
+            val firstOffset = ui.listState.firstVisibleItemScrollOffset
+            ui.loading = true
             val repo = ProgressRepository.get(ctx)
-            var list = repo.browse(category)
+            var list = repo.browse(ui.category)
             var found = if (target == null) 0 else list.indexOfFirst { it.wordId == target }
             if (target != null && found < 0) {
                 val all = repo.browse(BrowseCategory.ALL)
                 val allFound = all.indexOfFirst { it.wordId == target }
-                if (allFound >= 0) { category = BrowseCategory.ALL; list = all; found = allFound }
+                if (allFound >= 0) { ui.category = BrowseCategory.ALL; list = all; found = allFound }
             }
             if (target != null && found < 0) {
                 // 目标词已不在当前词库：单独取出来置顶展示，保证一定能看到那张卡
                 val single = repo.cardById(target)
                 if (single != null) { list = listOf(single); found = 0 }
             }
-            cards = list
-            index = if (found >= 0) found else 0
-            loading = false
+            ui.cards = list
+            ui.index = if (found >= 0) found else 0
+            ui.loading = false
+            if (keepPosition) {
+                // 在刷词页改过熟悉度后切回来：数据已重查，位置按词 ID 还原
+                val pos = if (anchorId != null) list.indexOfFirst { it.wordId == anchorId } else -1
+                if (pos >= 0) {
+                    if (ui.listMode) ui.listState.scrollToItem(pos, 0) else ui.index = pos
+                } else if (ui.listMode && list.isNotEmpty()) {
+                    ui.listState.scrollToItem(firstIdx.coerceAtMost(list.lastIndex), firstOffset)
+                }
+            } else if (found >= 0 && ui.listMode) {
+                ui.listState.scrollToItem(found, 0)
+            }
         }
     }
     // 普通进入才走默认加载；带跳转参数时交给下面的 requestSeq 分支，避免两次加载竞态覆盖定位。
-    LaunchedEffect(Unit) { if (requestSeq <= 0L) load(null) }
+    LaunchedEffect(Unit) { if (requestSeq <= 0L && refreshSeq == 0) load(null) }
 
     // 小组件点击进来：先切到卡片所属分类，再按 wordId 精确定位。
     LaunchedEffect(requestSeq) {
         if (requestSeq <= 0L || targetWordId == null) return@LaunchedEffect
-        category = BrowseCategory.from(targetCategoryKey)
+        ui.category = BrowseCategory.from(targetCategoryKey)
         load(targetWordId)
     }
 
-    fun step(delta: Int) {
-        if (cards.isEmpty()) return
-        lastSwipe = System.currentTimeMillis()
-        index = ((index + delta) % cards.size + cards.size) % cards.size
+    // 从刷词页切回来：静默重查数据（熟悉度变化立即体现），但保留原位置。
+    LaunchedEffect(refreshSeq) {
+        if (refreshSeq > 0) load(null, keepPosition = true)
     }
 
-    val currentCard = cards.getOrNull(index)
-    var starred by remember(index, currentCard?.wordId) {
+    fun step(delta: Int) {
+        if (ui.cards.isEmpty()) return
+        lastSwipe = System.currentTimeMillis()
+        ui.index = ((ui.index + delta) % ui.cards.size + ui.cards.size) % ui.cards.size
+    }
+
+    val currentCard = ui.cards.getOrNull(ui.index)
+    var starred by remember(ui.index, currentCard?.wordId) {
         mutableStateOf(false)
     }
     // 切卡或换列表后重查星标状态
-    LaunchedEffect(index, currentCard?.wordId) {
+    LaunchedEffect(ui.index, currentCard?.wordId) {
         starred = currentCard?.let { ProgressRepository.get(ctx).isStarred(it.wordId) } ?: false
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("只读速览 · 滚动模式上下滑动批量刷词 / 卡片模式点屏甩卡翻页，均不改进度", style = MaterialTheme.typography.bodyMedium)
+        Text("只读速览 · 点击单词进入刷词页；滚动模式上下滑动批量刷词", style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
             BrowseCategory.entries.forEach { c ->
                 FilterChip(
-                    selected = c == category,
-                    onClick = { category = c; load(null) },
+                    selected = c == ui.category,
+                    onClick = { ui.category = c; load(null) },
                     label = { Text(c.label) },
                 )
                 Spacer(Modifier.width(8.dp))
@@ -387,30 +437,30 @@ private fun BrowseTab(
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             FilterChip(
-                selected = listMode,
-                onClick = { listMode = true },
+                selected = ui.listMode,
+                onClick = { ui.listMode = true },
                 label = { Text("📋 滚动") },
             )
             Spacer(Modifier.width(8.dp))
             FilterChip(
-                selected = !listMode,
-                onClick = { listMode = false },
+                selected = !ui.listMode,
+                onClick = { ui.listMode = false },
                 label = { Text("🃏 卡片") },
             )
             Spacer(Modifier.width(16.dp))
-            Text("${if (cards.isEmpty()) 0 else index + 1} / ${cards.size}", style = MaterialTheme.typography.bodySmall)
+            Text("${if (ui.cards.isEmpty()) 0 else ui.index + 1} / ${ui.cards.size}", style = MaterialTheme.typography.bodySmall)
         }
         Spacer(Modifier.height(8.dp))
         Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
             when {
-                loading -> CircularProgressIndicator()
-                cards.isEmpty() -> Text("该分类暂无单词", color = Color.Gray)
-                listMode -> LazyColumn(
+                ui.loading -> CircularProgressIndicator()
+                ui.cards.isEmpty() -> Text("该分类暂无单词", color = Color.Gray)
+                ui.listMode -> LazyColumn(
                     Modifier.fillMaxSize(),
-                    state = rememberLazyListState(),
+                    state = ui.listState,
                 ) {
-                    items(cards.size) { pos ->
-                        BrowseListRow(cards[pos])
+                    items(ui.cards.size) { pos ->
+                        BrowseListRow(ui.cards[pos], onClick = { onOpenInStudy(ui.cards[pos].wordId) })
                         HorizontalDivider(color = Color(0xFF2A2F3B), thickness = 1.dp)
                     }
                 }
@@ -418,7 +468,7 @@ private fun BrowseTab(
                     // 快速连翻（距上次翻页 <300ms）跳过动画，保证连点/连甩不卡顿
                     val fast = System.currentTimeMillis() - lastSwipe < 300L
                     AnimatedContent(
-                        targetState = index,
+                        targetState = ui.index,
                         transitionSpec = {
                             val slide = if (fast) snap<IntOffset>() else tween<IntOffset>(150)
                             val fade = if (fast) snap<Float>() else tween<Float>(150)
@@ -432,20 +482,14 @@ private fun BrowseTab(
                         },
                         label = "browse_card",
                     ) { pos ->
-                        val card = cards.getOrNull(pos)
+                        val card = ui.cards.getOrNull(pos)
                         if (card != null) {
                             BrowseCard(
                                 card = card,
                                 modifier = Modifier
-                                    // 点击左半屏上一张 / 右半屏下一张：最快的刷词方式
-                                    .pointerInput(cards.size) {
-                                        detectTapGestures { offset ->
-                                            if (offset.x < size.width / 2) {
-                                                direction = -1; step(-1)
-                                            } else {
-                                                direction = 1; step(1)
-                                            }
-                                        }
+                                    // 点击单词卡 → 跳到刷词页定位该词（翻页用下方按钮或上下甩卡）
+                                    .pointerInput(card.wordId) {
+                                        detectTapGestures { onOpenInStudy(card.wordId) }
                                     }
                                     .pointerInput(Unit) {
                                         detectDragGestures { change, drag ->
@@ -466,7 +510,7 @@ private fun BrowseTab(
                 }
             }
         }
-        if (!listMode) {
+        if (!ui.listMode) {
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(onClick = { direction = -1; step(-1) }) { Text("上一张") }
@@ -496,9 +540,10 @@ private fun BrowseTab(
 
 /** 速览列表模式的一行：词 + 音标 + 释义，紧凑排布，一屏可见多张，滚动即批量刷词。 */
 @Composable
-private fun BrowseListRow(card: Candidate) {
+private fun BrowseListRow(card: Candidate, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)
+            .clickable { onClick() },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {

@@ -153,6 +153,10 @@ class StackBrowseProvider : AppWidgetProvider() {
                 "速览 · ${data.category.label} · ${total}词 · 第${pageNo}/${pages}页",
             )
 
+            // 关键：RemoteViews 更新是在同一个宿主 View 上 reapply，addView 会累积。
+            // 每次构建必须先清空网格，否则翻页时行越叠越多（密密麻麻）。
+            rv.removeAllViews(R.id.stack_grid)
+
             if (total == 0) {
                 val row = RemoteViews(context.packageName, R.layout.stack_grid_row)
                 val cell = RemoteViews(context.packageName, R.layout.stack_grid_cell)
