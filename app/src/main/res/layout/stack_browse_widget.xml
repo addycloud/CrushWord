@@ -19,6 +19,19 @@
         android:ellipsize="end"
         android:padding="2dp" />
 
+    <!-- 反馈文案（保留兼容）：绝对覆盖在标题上方右侧，默认隐藏 -->
+    <TextView
+        android:id="@+id/stack_feedback"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_below="@id/stack_title"
+        android:textColor="#FFD166"
+        android:textSize="10sp"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:visibility="gone" />
+
     <!-- 按钮行：固定底部，永远可见 -->
     <LinearLayout
         android:id="@+id/stack_button_row"
@@ -32,36 +45,12 @@
             android:layout_width="0dp"
             android:layout_height="30dp"
             android:layout_weight="1"
-            android:layout_marginEnd="3dp"
+            android:layout_marginEnd="4dp"
             android:background="#4B5568"
             android:gravity="center"
-            android:text="◀ 上一张"
+            android:text="◀ 上一页"
             android:textColor="#FFFFFF"
             android:textSize="11sp" />
-
-        <TextView
-            android:id="@+id/stack_speak"
-            android:layout_width="0dp"
-            android:layout_height="30dp"
-            android:layout_weight="0.7"
-            android:layout_marginEnd="3dp"
-            android:background="#4B5568"
-            android:gravity="center"
-            android:text="🔊"
-            android:textColor="#FFFFFF"
-            android:textSize="12sp" />
-
-        <TextView
-            android:id="@+id/stack_star"
-            android:layout_width="0dp"
-            android:layout_height="30dp"
-            android:layout_weight="0.7"
-            android:layout_marginEnd="3dp"
-            android:background="#4B5568"
-            android:gravity="center"
-            android:text="☆"
-            android:textColor="#FFD166"
-            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/stack_next"
@@ -70,73 +59,18 @@
             android:layout_weight="1"
             android:background="#4B5568"
             android:gravity="center"
-            android:text="下一张 ▶"
+            android:text="下一页 ▶"
             android:textColor="#FFFFFF"
             android:textSize="11sp" />
     </LinearLayout>
 
-    <!-- 内容区：夹在标题和按钮行之间，超出部分被裁剪，绝不挤占按钮 -->
+    <!-- 网格内容区：夹在标题和按钮行之间，行由代码动态 addView -->
     <LinearLayout
-        android:id="@+id/stack_content"
+        android:id="@+id/stack_grid"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_below="@id/stack_title"
+        android:layout_height="match_parent"
+        android:layout_below="@id/stack_feedback"
         android:layout_above="@id/stack_button_row"
-        android:orientation="vertical"
-        android:gravity="center_vertical">
-
-        <TextView
-            android:id="@+id/stack_word"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textColor="#FFFFFF"
-            android:textSize="24sp"
-            android:textStyle="bold"
-            android:maxLines="1"
-            android:ellipsize="end"
-            android:gravity="center" />
-
-        <TextView
-            android:id="@+id/stack_ph"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textColor="#9AA4B8"
-            android:textSize="11sp"
-            android:maxLines="1"
-            android:ellipsize="end"
-            android:gravity="center" />
-
-        <TextView
-            android:id="@+id/stack_def"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:textColor="#E6E9F0"
-            android:textSize="13sp"
-            android:maxLines="3"
-            android:ellipsize="end"
-            android:gravity="center" />
-
-        <TextView
-            android:id="@+id/stack_meta"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:textColor="#9AA4B8"
-            android:textSize="10sp"
-            android:maxLines="1"
-            android:gravity="center" />
-
-        <TextView
-            android:id="@+id/stack_feedback"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textColor="#FFD166"
-            android:textSize="10sp"
-            android:maxLines="1"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:visibility="gone" />
-    </LinearLayout>
+        android:orientation="vertical" />
 
 </RelativeLayout>

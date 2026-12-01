@@ -132,43 +132,59 @@ class StackBrowseProvider : AppWidgetProvider() {
             }.getOrDefault(WidgetTheme())
 
             val data = loadCard(context, widgetId)
-            val card = data.card
+            val list = deckCache?.takeIf { it.first == data.category.key }?.second ?: emptyList()
+            val total = list.size
 
+            val options = runCatching {
+                AppWidgetManager.getInstance(context).getAppWidgetOptions(widgetId)
+            }.getOrNull()
+            val minW = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 240) ?: 240
+            val minH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 160) ?: 160
+            val cols = gridCols(minW)
+            val rows = gridRows(minH)
+            val page = cols * rows
+
+            // 页码标题：网格模式下索引按"页"推进
+            val start = if (total > 0) indexOf(widgetId).mod(total) else 0
+            val pages = if (total > 0) (total + page - 1) / page else 1
+            val pageNo = if (total > 0) start / page + 1 else 1
             rv.setTextViewText(
                 R.id.stack_title,
-                "速览 · ${data.category.label} · ${indexOf(widgetId) + 1}/${data.total}",
+                "速览 · ${data.category.label} · ${total}词 · 第${pageNo}/${pages}页",
             )
 
-            if (card == null) {
-                rv.setTextViewText(R.id.stack_word, "词库为空")
-                rv.setTextViewText(
-                    R.id.stack_def,
-                    runCatching {
-                        CrushWordWidgetReceiver.emptyDiagnosis(context, Preferences.get(context))
-                    }.getOrDefault("请打开 App 导入词库"),
-                )
-                rv.setViewVisibility(R.id.stack_ph, View.GONE)
-                rv.setViewVisibility(R.id.stack_meta, View.GONE)
-                rv.setTextViewText(R.id.stack_star, "☆")
-            } else if (card.wordId == "__error__") {
-                rv.setTextViewText(R.id.stack_word, "读取失败")
-                rv.setTextViewText(R.id.stack_def, card.d)
-                rv.setViewVisibility(R.id.stack_ph, View.GONE)
-                rv.setViewVisibility(R.id.stack_meta, View.GONE)
-                rv.setTextViewText(R.id.stack_star, "☆")
+            if (total == 0) {
+                val row = RemoteViews(context.packageName, R.layout.stack_grid_row)
+                val cell = RemoteViews(context.packageName, R.layout.stack_grid_cell)
+                cell.setTextViewText(R.id.cell_word, "词库为空")
+                cell.setTextViewTextSize(R.id.cell_word, android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
+                cell.setTextViewText(R.id.cell_note, runCatching {
+                    CrushWordWidgetReceiver.emptyDiagnosis(context, Preferences.get(context))
+                }.getOrDefault("请打开 App 导入词库"))
+                row.addView(R.id.stack_grid_row, cell)
+                rv.addView(R.id.stack_grid, row)
             } else {
-                rv.setTextViewText(R.id.stack_word, card.w)
-                rv.setTextViewText(R.id.stack_ph, card.ph)
-                rv.setViewVisibility(R.id.stack_ph, if (card.ph.isBlank()) View.GONE else View.VISIBLE)
-                rv.setTextViewText(
-                    R.id.stack_meta,
-                    "●".repeat(card.familiarity.coerceIn(0, 5)) +
-                        "○".repeat(5 - card.familiarity.coerceIn(0, 5)),
-                )
-                rv.setViewVisibility(R.id.stack_meta, View.VISIBLE)
-                rv.setTextViewText(R.id.stack_def, card.d.replace('\n', ' '))
-                val starred = starredOfCached(context, card.wordId)
-                rv.setTextViewText(R.id.stack_star, if (starred) "★" else "☆")
+                // 逐行逐格填充，格子里只放单词（不显示释义），字号按词长自适应并自动换行
+                for (r in 0 until rows) {
+                    val row = RemoteViews(context.packageName, R.layout.stack_grid_row)
+                    for (c in 0 until cols) {
+                        val idx = (start + r * cols + c).mod(total)
+                        val card = list[idx]
+                        val w = card.w
+                        val cell = RemoteViews(context.packageName, R.layout.stack_grid_cell)
+                        cell.setTextViewText(R.id.cell_word, w)
+                        val base = when (cols) { 2 -> 24f; 3 -> 20f; else -> 17f }
+                        cell.setTextViewTextSize(
+                            R.id.cell_word, android.util.TypedValue.COMPLEX_UNIT_SP,
+                            com.crushword.ui.WordFont.size(w, base, min = 9f),
+                        )
+                        cell.setTextColor(R.id.cell_word, theme.word)
+                        cellPendingIntent(context, widgetId, data.category, card.wordId, r * cols + c)
+                            ?.let { cell.setOnClickPendingIntent(R.id.cell_word, it) }
+                        row.addView(R.id.stack_grid_row, cell)
+                    }
+                    rv.addView(R.id.stack_grid, row)
+                }
             }
 
             val fb = feedbackFor(widgetId)
@@ -179,73 +195,68 @@ class StackBrowseProvider : AppWidgetProvider() {
                 rv.setViewVisibility(R.id.stack_feedback, View.GONE)
             }
 
-            // 主题色
+            // 主题色：根背景 + 格子文字色（格子底用统一卡片圆角图）
             rv.setInt(R.id.stack_widget_root, "setBackgroundColor", theme.background)
-            // 整体透明度：作用于整个组件根 View（含文字按钮），一键全局生效
             rv.setFloat(R.id.stack_widget_root, "setAlpha", theme.opacity / 255f)
             rv.setInt(R.id.stack_title, "setTextColor", theme.phonetic)
-            rv.setInt(R.id.stack_word, "setTextColor", theme.word)
-            rv.setInt(R.id.stack_ph, "setTextColor", theme.phonetic)
-            rv.setInt(R.id.stack_def, "setTextColor", theme.definition)
-            rv.setInt(R.id.stack_meta, "setTextColor", theme.phonetic)
             rv.setInt(R.id.stack_feedback, "setTextColor", theme.meta)
-            listOf(R.id.stack_prev, R.id.stack_next, R.id.stack_speak, R.id.stack_star).forEach {
-                rv.setInt(it, "setBackgroundColor", theme.miniButton)
-                rv.setInt(it, "setTextColor", theme.miniButtonText)
+            rv.setFloat(R.id.stack_title, "setTextSize", if (minH < 110) 10f else 12f)
+            listOf(R.id.stack_prev, R.id.stack_next).forEach {
+                rv.setFloat(it, "setTextSize", if (minH < 110) 10f else 12f)
             }
 
-            // 释义太长时缩小字号并截断，保证按钮区域不被挤占
-            val defLen = card?.d?.length ?: 0
-            if (defLen > 40) {
-                rv.setFloat(R.id.stack_def, "setTextSize", if (defLen > 90) 10f else 11f)
-                rv.setInt(R.id.stack_def, "setMaxLines", 2)
-            }
+            // 标题点击 = 配置分类；上一页/下一页
+            rv.setOnClickPendingIntent(R.id.stack_title, configPendingIntent(context, widgetId))
+            rv.setOnClickPendingIntent(R.id.stack_prev, actionPendingIntent(context, widgetId, R.id.stack_prev, "prev"))
+            rv.setOnClickPendingIntent(R.id.stack_next, actionPendingIntent(context, widgetId, R.id.stack_next, "next"))
+            return rv
+        }
 
-            // 按高度自适应缩放：按钮永远可见，小尺寸只缩字号/隐藏释义，不隐藏按钮行。
-            val options = runCatching {
-                AppWidgetManager.getInstance(context).getAppWidgetOptions(widgetId)
-            }.getOrNull()
-            val minH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 160) ?: 160
-            val tiny = minH < 110
-            val micro = minH < 90
-            // 单词/词组：按长度自适应缩字（词组越长字号越小），并限 3 行
-            val wordBase = if (tiny) 16f else if (minH < 150) 20f else 24f
-            rv.setFloat(
-                R.id.stack_word, "setTextSize",
-                com.crushword.ui.WordFont.size(card?.w ?: "", wordBase, min = 11f),
-            )
-            rv.setInt(R.id.stack_word, "setMaxLines", 3)
-            rv.setFloat(R.id.stack_ph, "setTextSize", if (tiny) 9f else 11f)
-            rv.setFloat(R.id.stack_title, "setTextSize", if (tiny) 10f else 12f)
-            if (micro) {
-                rv.setViewVisibility(R.id.stack_def, View.GONE)
-                rv.setViewVisibility(R.id.stack_meta, View.GONE)
-            } else if (tiny) {
-                rv.setViewVisibility(R.id.stack_def, View.VISIBLE)
-                rv.setInt(R.id.stack_def, "setMaxLines", 1)
-                rv.setViewVisibility(R.id.stack_meta, View.GONE)
-            }
-            listOf(R.id.stack_prev, R.id.stack_next, R.id.stack_speak, R.id.stack_star).forEach {
-                rv.setFloat(it, "setTextSize", if (tiny) 10f else 12f)
-            }
-
-            // 卡片文字区点击 = 外观设置里的点击动作
+        /** 每格点击：跳 App 速览页并定位该词（按外观设置的点击动作分发）。 */
+        private fun cellPendingIntent(
+            context: Context, widgetId: Int, category: BrowseCategory, wordId: String, cellIndex: Int,
+        ): PendingIntent? {
             val clickAction = runCatching {
                 runBlocking { Preferences.get(context).cardClickAction.first() }
             }.getOrDefault(WidgetClickAction.BROWSE)
-            val wordId = card?.takeIf { it.wordId != "__error__" }?.wordId
-            listOf(R.id.stack_word, R.id.stack_ph, R.id.stack_def, R.id.stack_meta).forEach { id ->
-                cardPendingIntent(context, widgetId, id, clickAction, wordId, data.category)
-                    ?.let { rv.setOnClickPendingIntent(id, it) }
+            return when (clickAction) {
+                WidgetClickAction.NONE -> null
+                else -> {
+                    val i = Intent(context, com.crushword.MainActivity::class.java).apply {
+                        putExtra(com.crushword.MainActivity.EXTRA_OPEN_BROWSE, true)
+                        putExtra(com.crushword.MainActivity.EXTRA_BROWSE_WORD_ID, wordId)
+                        putExtra(com.crushword.MainActivity.EXTRA_BROWSE_CATEGORY, category.key)
+                        putExtra(com.crushword.MainActivity.EXTRA_TARGET, "browse")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    }
+                    PendingIntent.getActivity(context, widgetId + cellIndex, i,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                }
             }
-            // 标题点击 = 配置分类
-            rv.setOnClickPendingIntent(R.id.stack_title, configPendingIntent(context, widgetId))
-            // 四个按钮
-            rv.setOnClickPendingIntent(R.id.stack_prev, actionPendingIntent(context, widgetId, R.id.stack_prev, "prev"))
-            rv.setOnClickPendingIntent(R.id.stack_next, actionPendingIntent(context, widgetId, R.id.stack_next, "next"))
-            rv.setOnClickPendingIntent(R.id.stack_speak, actionPendingIntent(context, widgetId, R.id.stack_speak, "speak"))
-            rv.setOnClickPendingIntent(R.id.stack_star, actionPendingIntent(context, widgetId, R.id.stack_star, "star"))
-            return rv
+        }
+
+        /** 按宽度定列数，按高度定行数：格数随小组件尺寸自适应。 */
+        fun gridCols(minW: Int): Int = when {
+            minW < 150 -> 2
+            minW < 280 -> 3
+            else -> 4
+        }
+
+        fun gridRows(minH: Int): Int = when {
+            minH < 120 -> 2
+            minH < 220 -> 3
+            else -> 4
+        }
+
+        /** 单页格数（供翻页步长使用）。 */
+        fun pageSize(context: Context, widgetId: Int): Int {
+            val options = runCatching {
+                AppWidgetManager.getInstance(context).getAppWidgetOptions(widgetId)
+            }.getOrNull()
+            val minW = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 240) ?: 240
+            val minH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 160) ?: 160
+            return gridCols(minW) * gridRows(minH)
         }
 
         private fun cardPendingIntent(
@@ -298,8 +309,7 @@ class StackBrowseProvider : AppWidgetProvider() {
             } catch (t: Throwable) {
                 Log.e(TAG, "更新速览 widget $widgetId 失败", t)
                 val rv = RemoteViews(context.packageName, R.layout.stack_browse_widget)
-                rv.setTextViewText(R.id.stack_word, "读取失败")
-                rv.setTextViewText(R.id.stack_def, t.javaClass.simpleName + ": " + (t.message ?: ""))
+                rv.setTextViewText(R.id.stack_title, "速览 · 读取失败")
                 manager(context).updateAppWidget(widgetId, rv)
             }
         }

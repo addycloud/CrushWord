@@ -33,9 +33,10 @@ class BrowseActionReceiver : BroadcastReceiver() {
 
                 when (action) {
                     "prev", "next" -> {
-                        // 不查库：只推进索引，越界/取卡由渲染时的整叠缓存归一处理（快速连点零 IO）
+                        // 不查库：只按"页"推进索引（格数随组件尺寸自适应），越界/取卡由渲染时的整叠缓存归一处理（快速连点零 IO）
+                        val step = StackBrowseProvider.pageSize(app, widgetId)
                         val cur = StackBrowseProvider.indexOf(widgetId)
-                        StackBrowseProvider.setIndex(widgetId, if (action == "next") cur + 1 else cur - 1)
+                        StackBrowseProvider.setIndex(widgetId, if (action == "next") cur + step else cur - step)
                         StackBrowseProvider.refreshOne(app, widgetId)
                     }
                     "speak" -> {
