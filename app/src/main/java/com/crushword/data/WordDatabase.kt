@@ -84,7 +84,8 @@ abstract class WordDatabase : RoomDatabase() {
                         deckId TEXT
                     )
                 """.trimIndent())
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_review_log_at ON review_log(at)")
+                // 注意：不要在这里额外建索引——实体未声明 @Index，多出的索引会导致 Room
+                // 迁移后 schema 校验失败（Migration didn't properly handle）直接崩溃。
             }
         }
 
