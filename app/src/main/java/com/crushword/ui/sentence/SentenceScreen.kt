@@ -1,5 +1,7 @@
 package com.crushword.ui.sentence
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,9 +13,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crushword.ai.AiClient
+import com.crushword.ai.AiProtocol
 import com.crushword.data.BrowseCategory
 import com.crushword.data.Candidate
 import com.crushword.data.Preferences
@@ -22,8 +27,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * 用词造句：系统出一个词，用户写句子，交给 OpenAI 兼容接口做诊断与建议。
- * AI 配置（地址 / Key / 模型）只存本机 DataStore，不上传、不进代码仓库。
+ * 用词造句：系统出一个词，用户写句子，交给兼容接口做诊断与建议。
+ * AI 配置（协议 / 地址 / Key / 模型）只存本机 DataStore，不上传、不进代码仓库。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -41,9 +46,23 @@ fun SentenceScreen() {
 
     var config by remember { mutableStateOf(AiClient.Config()) }
     var showConfig by remember { mutableStateOf(false) }
+    var draftProtocol by remember { mutableStateOf(AiProtocol.OPENAI) }
     var draftUrl by remember { mutableStateOf("") }
     var draftKey by remember { mutableStateOf("") }
     var draftModel by remember { mutableStateOf("") }
+    var showKey by remember { mutableStateOf(false) }
+    var testState by remember { mutableStateOf("") }
+    var testing by remember { mutableStateOf(false) }
+
+    /** 输入框里是脱敏串且已有旧 Key 时，表示用户没改，保留原值。 */
+    fun resolvedKey(): String {
+        val typed = draftKey.trim()
+        return if (config.apiKey.isNotBlank() && typed == AiClient.maskKey(config.apiKey)) {
+            config.apiKey
+        } else {
+            typed
+        }
+    }
 
     suspend fun nextWord() {
         val list = repo.browse(BrowseCategory.ALL, 500)
@@ -55,7 +74,10 @@ fun SentenceScreen() {
 
     LaunchedEffect(Unit) {
         config = AiClient.Config(
-            prefs.aiBaseUrl.first(), prefs.aiKey.first(), prefs.aiModel.first(),
+            protocol = prefs.aiProtocol.first(),
+            baseUrl = prefs.aiBaseUrl.first(),
+            apiKey = prefs.aiKey.first(),
+            model = prefs.aiModel.first(),
         )
         nextWord()
     }
@@ -67,9 +89,12 @@ fun SentenceScreen() {
             Text("✍️ 用词造句", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.weight(1f))
             TextButton(onClick = {
+                draftProtocol = config.protocol
                 draftUrl = config.baseUrl
-                draftKey = config.apiKey
+                draftKey = AiClient.maskKey(config.apiKey)
                 draftModel = config.model
+                showKey = false
+                testState = ""
                 showConfig = true
             }) { Text("⚙ AI 设置") }
         }
@@ -168,34 +193,118 @@ fun SentenceScreen() {
             onDismissRequest = { showConfig = false },
             title = { Text("AI 接口设置") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
-                        "支持 OpenAI 兼容接口。DeepSeek 填：https://api.deepseek.com/v1 ，模型 deepseek-chat。",
+                        "默认 DeepSeek：OpenAI 地址 https://api.deepseek.com；Anthropic 地址 https://api.deepseek.com/anthropic。",
                         style = MaterialTheme.typography.bodySmall, color = Color(0xFF9AA4B8),
                     )
+
+                    Text("接口协议", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AiProtocol.entries.forEach { p ->
+                            FilterChip(
+                                selected = draftProtocol == p,
+                                onClick = {
+                                    val typed = draftUrl.trim()
+                                    val oldDefault = draftProtocol.defaultBaseUrl
+                                    draftProtocol = p
+                                    if (typed.isBlank() || typed == oldDefault) {
+                                        draftUrl = p.defaultBaseUrl
+                                    }
+                                    testState = ""
+                                },
+                                label = { Text(p.label) },
+                            )
+                        }
+                    }
+
                     OutlinedTextField(
-                        draftUrl, { draftUrl = it },
+                        draftUrl, { draftUrl = it; testState = "" },
                         label = { Text("接口地址 Base URL") }, singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+
                     OutlinedTextField(
-                        draftKey, { draftKey = it },
-                        label = { Text("API Key") }, singleLine = true,
+                        draftKey, { draftKey = it; testState = "" },
+                        label = { Text("API Key（保存后自动隐藏）") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        visualTransformation = if (showKey) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            TextButton(onClick = { showKey = !showKey }) {
+                                Text(if (showKey) "隐藏" else "显示")
+                            }
+                        },
+                    )
+                    TextButton(onClick = {
+                        runCatching {
+                            ctx.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://platform.deepseek.com/api_keys"))
+                            )
+                        }
+                    }) { Text("🔑 申请 API Key（platform.deepseek.com）↗") }
+
+                    Text("模型", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("deepseek-flash", "deepseek-v4-pro").forEach { m ->
+                            FilterChip(
+                                selected = draftModel.trim() == m,
+                                onClick = { draftModel = m; testState = "" },
+                                label = { Text(m) },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        draftModel, { draftModel = it; testState = "" },
+                        label = { Text("模型名（可自定义）") }, singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
-                        draftModel, { draftModel = it },
-                        label = { Text("模型名") }, singleLine = true,
+
+                    Button(
+                        onClick = {
+                            val testConfig = AiClient.Config(
+                                protocol = draftProtocol,
+                                baseUrl = draftUrl.trim().ifBlank { draftProtocol.defaultBaseUrl },
+                                apiKey = resolvedKey(),
+                                model = draftModel.trim().ifBlank { "deepseek-flash" },
+                            )
+                            testing = true
+                            testState = "正在测试连通性…"
+                            scope.launch {
+                                when (val r = AiClient.testConnection(testConfig)) {
+                                    is AiClient.Result.Ok -> testState = "✅ 连接成功，模型响应：${r.text.take(30)}"
+                                    is AiClient.Result.Err -> testState = "❌ ${r.message}"
+                                }
+                                testing = false
+                            }
+                        },
+                        enabled = !testing,
                         modifier = Modifier.fillMaxWidth(),
-                    )
+                    ) { Text(if (testing) "测试中…" else "🔌 测试连通性") }
+
+                    if (testState.isNotBlank()) {
+                        Text(
+                            testState,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (testState.startsWith("✅")) Color(0xFF6EE7B7) else Color(0xFFF87171),
+                        )
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val url = draftUrl.trim().ifBlank { "https://api.deepseek.com/v1" }
-                    val model = draftModel.trim().ifBlank { "deepseek-chat" }
-                    config = AiClient.Config(url, draftKey.trim(), model)
-                    scope.launch { prefs.setAiConfig(url, config.apiKey, model) }
+                    val protocol = draftProtocol
+                    val url = draftUrl.trim().ifBlank { protocol.defaultBaseUrl }
+                    val model = draftModel.trim().ifBlank { "deepseek-flash" }
+                    val key = resolvedKey()
+                    config = AiClient.Config(protocol, url, key, model)
+                    scope.launch { prefs.setAiConfig(protocol, url, key, model) }
                     showConfig = false
                 }) { Text("保存") }
             },

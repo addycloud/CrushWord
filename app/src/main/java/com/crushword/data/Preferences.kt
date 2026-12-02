@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.crushword.ai.AiProtocol
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -60,6 +61,7 @@ class Preferences private constructor(private val context: Context) {
         val BROWSE_CATEGORY = stringPreferencesKey("browse_category")
         val WIDGET_THEME = stringPreferencesKey("widget_theme")
         val CARD_CLICK_ACTION = stringPreferencesKey("card_click_action")
+        val AI_PROTOCOL = stringPreferencesKey("ai_protocol")
         val AI_BASE_URL = stringPreferencesKey("ai_base_url")
         val AI_KEY = stringPreferencesKey("ai_key")
         val AI_MODEL = stringPreferencesKey("ai_model")
@@ -92,13 +94,21 @@ class Preferences private constructor(private val context: Context) {
         WidgetClickAction.from(it[Keys.CARD_CLICK_ACTION])
     }
 
-    /** AI 造句诊断：OpenAI 兼容接口，默认 DeepSeek。 */
+    /** AI 造句诊断：兼容 OpenAI / Anthropic 接口，默认 DeepSeek。 */
+    val aiProtocol: Flow<AiProtocol> = AppDataStore.get(context).data.map {
+        AiProtocol.from(it[Keys.AI_PROTOCOL])
+    }
     val aiBaseUrl: Flow<String> = AppDataStore.get(context).data.map {
-        it[Keys.AI_BASE_URL] ?: "https://api.deepseek.com/v1"
+        it[Keys.AI_BASE_URL] ?: "https://api.deepseek.com"
     }
     val aiKey: Flow<String> = AppDataStore.get(context).data.map { it[Keys.AI_KEY] ?: "" }
-    val aiModel: Flow<String> = AppDataStore.get(context).data.map {
-        it[Keys.AI_MODEL] ?: "deepseek-chat"
+    /** 老版本存的 deepseek-chat/reasoner 已废弃，升级后自动迁移到 deepseek-flash。 */
+    val aiModel: Flow<String> = AppDataStore.get(context).data.map { p ->
+        when (val stored = p[Keys.AI_MODEL]) {
+            null, "", "deepseek-chat", "deepseek-reasoner", "deepseek-v4-flash",
+            "deepseek-v4-flash-vision-exp" -> "deepseek-flash"
+            else -> stored
+        }
     }
     fun browseCategoryFor(widgetId: Int): Flow<BrowseCategory> = AppDataStore.get(context).data.map {
         BrowseCategory.from(it[Keys.browseCategory(widgetId)])
@@ -117,8 +127,9 @@ class Preferences private constructor(private val context: Context) {
         AppDataStore.get(context).edit { it[Keys.widgetTheme(type)] = theme.toJson() }
     suspend fun setCardClickAction(action: WidgetClickAction) =
         AppDataStore.get(context).edit { it[Keys.CARD_CLICK_ACTION] = action.key }
-    suspend fun setAiConfig(baseUrl: String, key: String, model: String) =
+    suspend fun setAiConfig(protocol: AiProtocol, baseUrl: String, key: String, model: String) =
         AppDataStore.get(context).edit { p ->
+            p[Keys.AI_PROTOCOL] = protocol.key
             p[Keys.AI_BASE_URL] = baseUrl
             p[Keys.AI_KEY] = key
             p[Keys.AI_MODEL] = model
