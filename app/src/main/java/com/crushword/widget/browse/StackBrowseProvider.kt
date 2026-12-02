@@ -61,6 +61,20 @@ class StackBrowseProvider : AppWidgetProvider() {
         /** ⭐ 等动作后的即时反馈文案（widget 内显示，后台 Toast 会被系统拦截）。 */
         private val feedbacks = ConcurrentHashMap<Int, Pair<String, Long>>()
 
+        /**
+         * 固定网格的 4 行 × 4 列格子 ID。预置在布局里，只改文字/可见性，
+         * 不再用 addView —— 启动器复用视图时动态行会残留累加（翻页越翻越密）。
+         */
+        private val ROW_IDS = listOf(
+            R.id.grid_row_0, R.id.grid_row_1, R.id.grid_row_2, R.id.grid_row_3,
+        )
+        private val CELL_IDS = listOf(
+            listOf(R.id.cell_0_0, R.id.cell_0_1, R.id.cell_0_2, R.id.cell_0_3),
+            listOf(R.id.cell_1_0, R.id.cell_1_1, R.id.cell_1_2, R.id.cell_1_3),
+            listOf(R.id.cell_2_0, R.id.cell_2_1, R.id.cell_2_2, R.id.cell_2_3),
+            listOf(R.id.cell_3_0, R.id.cell_3_1, R.id.cell_3_2, R.id.cell_3_3),
+        )
+
         private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
         fun indexOf(widgetId: Int): Int = indexes[widgetId] ?: 0
@@ -153,47 +167,51 @@ class StackBrowseProvider : AppWidgetProvider() {
                 "速览 · ${data.category.label} · ${total}词 · 第${pageNo}/${pages}页",
             )
 
-            // 关键：RemoteViews 更新是在同一个宿主 View 上 reapply，addView 会累积。
-            // 每次构建必须先清空网格，否则翻页时行越叠越多（密密麻麻）。
-            rv.removeAllViews(R.id.stack_grid)
+            // 固定网格：先把所有行/格隐藏，再按当前尺寸显示 rows × cols 个。
+            // 全程不 addView，翻页永远不会累加行。
+            ROW_IDS.forEach { rv.setViewVisibility(it, View.GONE) }
+            CELL_IDS.forEach { row -> row.forEach { rv.setViewVisibility(it, View.GONE) } }
+
+            val diagnosis = if (total == 0) runCatching {
+                CrushWordWidgetReceiver.emptyDiagnosis(context, Preferences.get(context))
+            }.getOrDefault("请打开 App 导入词库") else ""
 
             if (total == 0) {
-                val row = RemoteViews(context.packageName, R.layout.stack_grid_row)
-                val cell = RemoteViews(context.packageName, R.layout.stack_grid_cell)
-                cell.setTextViewText(R.id.cell_word, "词库为空")
-                cell.setTextViewTextSize(R.id.cell_word, android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
-                cell.setTextViewText(R.id.cell_note, runCatching {
-                    CrushWordWidgetReceiver.emptyDiagnosis(context, Preferences.get(context))
-                }.getOrDefault("请打开 App 导入词库"))
-                row.addView(R.id.stack_grid_row, cell)
-                rv.addView(R.id.stack_grid, row)
+                rv.setViewVisibility(ROW_IDS[0], View.VISIBLE)
+                rv.setViewVisibility(CELL_IDS[0][0], View.VISIBLE)
+                rv.setTextViewText(CELL_IDS[0][0], "词库为空")
+                rv.setTextViewTextSize(
+                    CELL_IDS[0][0], android.util.TypedValue.COMPLEX_UNIT_SP, 12f,
+                )
+                rv.setTextColor(CELL_IDS[0][0], theme.word)
             } else {
-                // 逐行逐格填充，格子里只放单词（不显示释义），字号按词长自适应并自动换行
+                // 字号基准按行数定（行越多格子越矮，字必须越小），再按词长分档缩。
+                val base = when (rows) { 2 -> 18f; 3 -> 14f; else -> 11f }
                 for (r in 0 until rows) {
-                    val row = RemoteViews(context.packageName, R.layout.stack_grid_row)
+                    rv.setViewVisibility(ROW_IDS[r], View.VISIBLE)
                     for (c in 0 until cols) {
+                        val id = CELL_IDS[r][c]
+                        rv.setViewVisibility(id, View.VISIBLE)
                         val idx = (start + r * cols + c).mod(total)
                         val card = list[idx]
-                        val w = card.w
-                        val cell = RemoteViews(context.packageName, R.layout.stack_grid_cell)
-                        cell.setTextViewText(R.id.cell_word, w)
-                        val base = when (cols) { 2 -> 24f; 3 -> 20f; else -> 17f }
-                        cell.setTextViewTextSize(
-                            R.id.cell_word, android.util.TypedValue.COMPLEX_UNIT_SP,
-                            com.crushword.ui.WordFont.size(w, base, min = 9f),
+                        rv.setTextViewText(id, card.w)
+                        rv.setTextViewTextSize(
+                            id, android.util.TypedValue.COMPLEX_UNIT_SP,
+                            com.crushword.ui.WordFont.size(card.w, base, min = 8f),
                         )
-                        cell.setTextColor(R.id.cell_word, theme.word)
+                        rv.setTextColor(id, theme.word)
                         cellPendingIntent(context, widgetId, data.category, card.wordId, r * cols + c)
-                            ?.let { cell.setOnClickPendingIntent(R.id.cell_word, it) }
-                        row.addView(R.id.stack_grid_row, cell)
+                            ?.let { rv.setOnClickPendingIntent(id, it) }
                     }
-                    rv.addView(R.id.stack_grid, row)
                 }
             }
 
             val fb = feedbackFor(widgetId)
             if (fb != null) {
                 rv.setTextViewText(R.id.stack_feedback, fb)
+                rv.setViewVisibility(R.id.stack_feedback, View.VISIBLE)
+            } else if (total == 0) {
+                rv.setTextViewText(R.id.stack_feedback, diagnosis)
                 rv.setViewVisibility(R.id.stack_feedback, View.VISIBLE)
             } else {
                 rv.setViewVisibility(R.id.stack_feedback, View.GONE)

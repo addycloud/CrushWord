@@ -26,8 +26,8 @@ android {
         applicationId = "com.crushword"
         minSdk = 28
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.4.2"
+        versionCode = 8
+        versionName = "0.5.0"
         vectorDrawables { useSupportLibrary = true }
     }
 

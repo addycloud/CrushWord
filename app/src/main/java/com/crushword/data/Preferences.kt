@@ -60,6 +60,9 @@ class Preferences private constructor(private val context: Context) {
         val BROWSE_CATEGORY = stringPreferencesKey("browse_category")
         val WIDGET_THEME = stringPreferencesKey("widget_theme")
         val CARD_CLICK_ACTION = stringPreferencesKey("card_click_action")
+        val AI_BASE_URL = stringPreferencesKey("ai_base_url")
+        val AI_KEY = stringPreferencesKey("ai_key")
+        val AI_MODEL = stringPreferencesKey("ai_model")
 
         fun browseCategory(widgetId: Int) = stringPreferencesKey("browse_category_$widgetId")
 
@@ -88,6 +91,15 @@ class Preferences private constructor(private val context: Context) {
     val cardClickAction: Flow<WidgetClickAction> = AppDataStore.get(context).data.map {
         WidgetClickAction.from(it[Keys.CARD_CLICK_ACTION])
     }
+
+    /** AI 造句诊断：OpenAI 兼容接口，默认 DeepSeek。 */
+    val aiBaseUrl: Flow<String> = AppDataStore.get(context).data.map {
+        it[Keys.AI_BASE_URL] ?: "https://api.deepseek.com/v1"
+    }
+    val aiKey: Flow<String> = AppDataStore.get(context).data.map { it[Keys.AI_KEY] ?: "" }
+    val aiModel: Flow<String> = AppDataStore.get(context).data.map {
+        it[Keys.AI_MODEL] ?: "deepseek-chat"
+    }
     fun browseCategoryFor(widgetId: Int): Flow<BrowseCategory> = AppDataStore.get(context).data.map {
         BrowseCategory.from(it[Keys.browseCategory(widgetId)])
     }
@@ -105,6 +117,12 @@ class Preferences private constructor(private val context: Context) {
         AppDataStore.get(context).edit { it[Keys.widgetTheme(type)] = theme.toJson() }
     suspend fun setCardClickAction(action: WidgetClickAction) =
         AppDataStore.get(context).edit { it[Keys.CARD_CLICK_ACTION] = action.key }
+    suspend fun setAiConfig(baseUrl: String, key: String, model: String) =
+        AppDataStore.get(context).edit { p ->
+            p[Keys.AI_BASE_URL] = baseUrl
+            p[Keys.AI_KEY] = key
+            p[Keys.AI_MODEL] = model
+        }
     suspend fun setBrowseCategoryFor(widgetId: Int, category: BrowseCategory) =
         AppDataStore.get(context).edit { it[Keys.browseCategory(widgetId)] = category.key }
 

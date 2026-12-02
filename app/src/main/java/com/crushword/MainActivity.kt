@@ -204,19 +204,52 @@ private fun MainScreen(
         if (browseRequestSeq > 0L) tab = targetTab
     }
 
-    val tabs = listOf("刷词", "速览", "词库", "已掌握", "重点", "小组件", "统计", "设置")
+    val tabs = listOf("刷词", "速览", "造句", "词库", "已掌握", "重点", "小组件", "统计", "设置")
+    // 底部只放 4 个高频页面；次级页面收进右上角「更多」，无需横向滑动。
+    val primaryTabs = listOf(0, 1, 2, 3)
+    val primaryIcons = listOf("🏠", "📖", "✍️", "📚")
+    var moreExpanded by remember { mutableStateOf(false) }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("CrushWord") }) }) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad)) {
-            ScrollableTabRow(selectedTabIndex = tab) {
-                tabs.forEachIndexed { i, label ->
-                    Tab(selected = tab == i, onClick = {
-                        tab = i
-                        if (i == 1) browseRefreshSeq++ else if (i == 0) studyJump = null
-                        refreshMeta()
-                    }) { Text(label) }
+    fun goTo(i: Int) {
+        tab = i
+        if (i == 1) browseRefreshSeq++ else if (i == 0) studyJump = null
+        refreshMeta()
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("CrushWord") },
+                actions = {
+                    TextButton(onClick = { moreExpanded = true }) { Text("更多 ▾") }
+                    DropdownMenu(
+                        expanded = moreExpanded,
+                        onDismissRequest = { moreExpanded = false },
+                    ) {
+                        (4..8).forEach { i ->
+                            DropdownMenuItem(
+                                text = { Text(tabs[i]) },
+                                onClick = { moreExpanded = false; goTo(i) },
+                            )
+                        }
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            NavigationBar {
+                primaryTabs.forEachIndexed { idx, i ->
+                    NavigationBarItem(
+                        selected = tab == i,
+                        onClick = { goTo(i) },
+                        icon = { Text(primaryIcons[idx], fontSize = 19.sp) },
+                        label = { Text(tabs[i]) },
+                    )
                 }
             }
+        },
+    ) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad)) {
             when (tab) {
                 0 -> HomeStudyTab(
                     focusWordId = studyJump?.first ?: studyWordId,
@@ -234,7 +267,8 @@ private fun MainScreen(
                         tab = 0
                     },
                 )
-                2 -> DeckTab(
+                2 -> com.crushword.ui.sentence.SentenceScreen()
+                3 -> DeckTab(
                     decks, installed, currentDeck, status, importResult, downloadingDeck,
                     onFetch = {
                         scope.launch {
@@ -289,10 +323,10 @@ private fun MainScreen(
                     },
                     onPickJsonl = onPickJsonl,
                 )
-                3 -> MasteredTab(mastered, onRestore = { id ->
+                4 -> MasteredTab(mastered, onRestore = { id ->
                     scope.launch { DeckRepository.get(ctx).restore(id); refreshMeta() }
                 })
-                4 -> StarredTab(
+                5 -> StarredTab(
                     words = starredWords,
                     onUnstar = { id ->
                         scope.launch {
@@ -302,9 +336,9 @@ private fun MainScreen(
                         }
                     },
                 )
-                5 -> WidgetManageScreen()
-                6 -> StatsScreen(stats)
-                7 -> SettingsTab(mirror, interval, recheck, status,
+                6 -> WidgetManageScreen()
+                7 -> StatsScreen(stats)
+                8 -> SettingsTab(mirror, interval, recheck, status,
                     onMirror = { m -> scope.launch { Preferences.get(ctx).setMirror(m); mirror = m } },
                     onInterval = { v -> scope.launch { Preferences.get(ctx).setIntervalMode(v); interval = v } },
                     onRecheck = { on -> scope.launch { Preferences.get(ctx).setRecheckEnabled(on); recheck = on } },

@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  速览小组件：固定 4×4 网格（16 个格子预置在布局里）。
+  关键：不使用 RemoteViews.addView —— 启动器复用宿主视图时动态添加的行会残留累加，
+  导致翻页后行数越来越多、格子被压扁、文字裁切。这里只改文字/颜色/可见性。
+-->
 <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/stack_widget_root"
     android:layout_width="match_parent"
@@ -6,7 +11,6 @@
     android:background="@color/widget_bg"
     android:padding="4dp">
 
-    <!-- 标题：固定顶部 -->
     <TextView
         android:id="@+id/stack_title"
         android:layout_width="match_parent"
@@ -19,7 +23,6 @@
         android:ellipsize="end"
         android:padding="2dp" />
 
-    <!-- 反馈文案（保留兼容）：绝对覆盖在标题上方右侧，默认隐藏 -->
     <TextView
         android:id="@+id/stack_feedback"
         android:layout_width="match_parent"
@@ -32,7 +35,68 @@
         android:gravity="center"
         android:visibility="gone" />
 
-    <!-- 按钮行：固定底部，永远可见 -->
+    <!-- 固定网格内容区：行/列自适应通过显示隐藏格子实现，绝不动态 addView -->
+    <LinearLayout
+        android:id="@+id/stack_grid"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_below="@id/stack_feedback"
+        android:layout_above="@id/stack_button_row"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:id="@+id/grid_row_0"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="horizontal">
+
+            <TextView android:id="@+id/cell_0_0" style="@style/BrowseGridCell" />
+            <TextView android:id="@+id/cell_0_1" style="@style/BrowseGridCell" />
+            <TextView android:id="@+id/cell_0_2" style="@style/BrowseGridCell" />
+            <TextView android:id="@+id/cell_0_3" style="@style/BrowseGridCell" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/grid_row_1"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="horizontal">
+
+            <TextView android:id="@+id/cell_1_0" style="@style/BrowseGridCell" />
+            <TextView android:id="@+id/cell_1_1" style="@style/BrowseGridCell" />
+            <TextView android:id="@+id/cell_1_2" style="@style/BrowseGridCell" />
+            <TextView android:id="@+id/cell_1_3" style="@style/BrowseGridCell" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/grid_row_2"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="horizontal">
+
+            <TextView android:id="@+id/cell_2_0" style="@style/BrowseGridCell" />
+            <TextView android:id="@+id/cell_2_1" style="@style/BrowseGridCell" />
+            <TextView android:id="@+id/cell_2_2" style="@style/BrowseGridCell" />
+            <TextView android:id="@+id/cell_2_3" style="@style/BrowseGridCell" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/grid_row_3"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="horizontal">
+
+            <TextView android:id="@+id/cell_3_0" style="@style/BrowseGridCell" />
+            <TextView android:id="@+id/cell_3_1" style="@style/BrowseGridCell" />
+            <TextView android:id="@+id/cell_3_2" style="@style/BrowseGridCell" />
+            <TextView android:id="@+id/cell_3_3" style="@style/BrowseGridCell" />
+        </LinearLayout>
+    </LinearLayout>
+
     <LinearLayout
         android:id="@+id/stack_button_row"
         android:layout_width="match_parent"
@@ -63,14 +127,4 @@
             android:textColor="#FFFFFF"
             android:textSize="11sp" />
     </LinearLayout>
-
-    <!-- 网格内容区：夹在标题和按钮行之间，行由代码动态 addView -->
-    <LinearLayout
-        android:id="@+id/stack_grid"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:layout_below="@id/stack_feedback"
-        android:layout_above="@id/stack_button_row"
-        android:orientation="vertical" />
-
 </RelativeLayout>
