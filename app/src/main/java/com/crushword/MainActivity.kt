@@ -554,7 +554,7 @@ private fun BrowseTab(
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(onClick = {
-                    currentCard?.let { com.crushword.study.TtsHolder.speakAsync(ctx, it.w) }
+                    currentCard?.let { com.crushword.study.TtsHolder.speakAsync(ctx, it.w, it.wordId) }
                 }) { Text("🔊 发音") }
                 Spacer(Modifier.width(12.dp))
                 OutlinedButton(onClick = {
@@ -654,11 +654,17 @@ private fun DeckTab(
     LaunchedEffect(Unit) { if (decks.isEmpty()) onFetch() }
 
     var query by remember { mutableStateOf("") }
+    var langFilter by remember { mutableStateOf("all") }
+    var langMenuExpanded by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<DeckMeta?>(null) }
     val installedIds = remember(installed) { installed.map { it.deckId }.toSet() }
-    val filtered = remember(decks, query) {
-        if (query.isBlank()) decks
-        else decks.filter { it.name.contains(query, true) || it.id.contains(query, true) }
+    // 语言下拉选项：全部 + 词库里实际存在的语种（避免横向滑动）
+    val availableLangs = remember(decks) { listOf("all") + decks.map { it.lang }.distinct().sorted() }
+    val filtered = remember(decks, query, langFilter) {
+        decks.filter { d ->
+            (langFilter == "all" || d.lang == langFilter) &&
+                (query.isBlank() || d.name.contains(query, true) || d.id.contains(query, true))
+        }
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
@@ -697,6 +703,28 @@ private fun DeckTab(
         }
         if (status.isNotBlank()) {
             Text(status, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+        }
+        Spacer(Modifier.height(8.dp))
+
+        // 语言筛选下拉：不横向滑动，一次点击切换语种
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("语言：", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+            Spacer(Modifier.width(4.dp))
+            Box {
+                OutlinedButton(onClick = { langMenuExpanded = true }) {
+                    Text(if (langFilter == "all") "全部" else langFilter.uppercase())
+                }
+                DropdownMenu(expanded = langMenuExpanded, onDismissRequest = { langMenuExpanded = false }) {
+                    availableLangs.forEach { code ->
+                        DropdownMenuItem(
+                            text = { Text(if (code == "all") "全部语言" else code.uppercase()) },
+                            onClick = { langFilter = code; langMenuExpanded = false },
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Text("${filtered.size} 本", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
         }
         Spacer(Modifier.height(8.dp))
 
@@ -749,7 +777,14 @@ private fun DeckTab(
                 val isDownloading = downloadingDeck == d.id
                 ListItem(
                     headlineContent = { Text(d.name) },
-                    supportingContent = { Text("${d.words} 词" + if (isInstalled) " · 已安装" else "") },
+                    supportingContent = {
+                        Text(buildString {
+                            append("${d.words} 词")
+                            if (d.source.isNotBlank()) append(" · ${d.source}")
+                            if (d.license.isNotBlank()) append(" · ${d.license}")
+                            if (isInstalled) append(" · 已安装")
+                        })
+                    },
                     trailingContent = {
                         when {
                             isDownloading -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -860,7 +895,7 @@ private fun StarredTab(words: List<Candidate>, onUnstar: (String) -> Unit) {
                     trailingContent = {
                         Row {
                             TextButton(onClick = {
-                                com.crushword.study.TtsHolder.speakAsync(ctx, w.w)
+                                com.crushword.study.TtsHolder.speakAsync(ctx, w.w, w.wordId)
                             }) { Text("🔊") }
                             TextButton(onClick = { onUnstar(w.wordId) }) { Text("取消") }
                         }

@@ -42,7 +42,10 @@ class DeckRepository private constructor(private val context: Context) {
                     if (w.isBlank()) return@forEach
                     val d = o.optString("d")
                     if (d.isBlank()) return@forEach   // 有词无释义的空卡直接跳过
-                    val wordId = w.lowercase()
+                    // 多语种词库自带语言前缀 id（如 es:no），避免与英语词共用主键串台；
+                    // 老词库无 id 字段时回退 lowercase()，行为完全不变。
+                    val explicitId = o.optString("id")
+                    val wordId = explicitId.ifBlank { w.lowercase() }
                     val i = o.optInt("i", maxIndex)
                     maxIndex = maxOf(maxIndex, i)
                     entries += WordEntry(

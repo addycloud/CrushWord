@@ -67,7 +67,7 @@ private fun DetailScreen(widgetId: Int, wordId: String?, onClose: () -> Unit) {
             )
             Spacer(Modifier.height(40.dp))
             Button(onClick = {
-                card?.let { scope.launch { SpeakActivity.start(context, it.w) } }
+                card?.let { scope.launch { SpeakActivity.start(context, it.w, it.wordId) } }
             }) { Text("🔊 朗读") }
         }
     }

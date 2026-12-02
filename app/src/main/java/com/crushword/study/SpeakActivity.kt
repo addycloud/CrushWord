@@ -32,6 +32,7 @@ class SpeakActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
 
         val word = intent.getStringExtra(EXTRA_WORD).orEmpty()
+        val wordId = intent.getStringExtra(EXTRA_WORD_ID)
         if (word.isBlank()) { finishSelf(); return }
 
         // 媒体音量 0 时给用户提示（TTS 仍会正常回调）
@@ -56,6 +57,7 @@ class SpeakActivity : ComponentActivity() {
         })
         // 重入时先停掉上一段
         engine.stop()
+        TtsHolder.applyLanguage(engine, wordId)
         engine.speak(word, TextToSpeech.QUEUE_FLUSH, null, "crushword_$word")
         // 超时从现在起算（预热已在 Application 阶段完成，这里引擎已就绪）
         armTimeout()
@@ -90,8 +92,10 @@ class SpeakActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_WORD = "word"
-        fun start(context: Context, word: String) {
-            val i = Intent(context, SpeakActivity::class.java).putExtra(EXTRA_WORD, word)
+        const val EXTRA_WORD_ID = "wordId"
+        fun start(context: Context, word: String, wordId: String? = null) {
+            val i = Intent(context, SpeakActivity::class.java)
+                .putExtra(EXTRA_WORD, word).putExtra(EXTRA_WORD_ID, wordId)
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(i)
         }
@@ -103,6 +107,27 @@ object TtsHolder {
     @Volatile
     private var instance: TextToSpeech? = null
     private var languageReady = false
+
+    /**
+     * 从 wordId 的语言前缀推断朗读 Locale。多语种词库写的是 es:xxx / ja:xxx，
+     * 老词库无前缀 → 英语。不支持的语种由 setLanguage 返回值兜底回退 US。
+     */
+    fun localeOf(wordId: String?): Locale {
+        val code = wordId?.substringBefore(':')?.takeIf { it != wordId } ?: return Locale.US
+        return when (code.lowercase()) {
+            "en" -> Locale.US
+            "zh" -> Locale.CHINESE
+            else -> Locale.forLanguageTag(code)
+        }
+    }
+
+    internal fun applyLanguage(tts: TextToSpeech, wordId: String?) {
+        val target = localeOf(wordId)
+        if (tts.setLanguage(target) != TextToSpeech.LANG_AVAILABLE &&
+            tts.setLanguage(target) != TextToSpeech.LANG_COUNTRY_AVAILABLE) {
+            tts.setLanguage(Locale.US)
+        }
+    }
 
     /** 后台预热。用 applicationContext，避免持有 Activity。 */
     fun warmup(context: Context) {
@@ -129,11 +154,12 @@ object TtsHolder {
      * 后台直接朗读，不启动任何 Activity（小组件按钮点击不会把 App 拉到前台）。
      * 引擎未就绪时先预热，就绪回调里补播；onDone 由超时兜底。
      */
-    fun speakAsync(context: Context, word: String, onDone: () -> Unit = {}) {
+    fun speakAsync(context: Context, word: String, wordId: String? = null, onDone: () -> Unit = {}) {
         val app = context.applicationContext
         val existing = instance
         if (existing != null) {
             existing.stop()
+            applyLanguage(existing, wordId)
             existing.speak(word, TextToSpeech.QUEUE_FLUSH, null, "crushword_bg_$word")
             onDone()
             return
@@ -144,7 +170,7 @@ object TtsHolder {
                 if (status == TextToSpeech.SUCCESS) {
                     val tts = instance
                     if (tts != null) {
-                        tts.setLanguage(Locale.US)
+                        applyLanguage(tts, wordId)
                         tts.speak(word, TextToSpeech.QUEUE_FLUSH, null, "crushword_bg_$word")
                     }
                 }

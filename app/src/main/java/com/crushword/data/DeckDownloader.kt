@@ -25,6 +25,9 @@ class DeckDownloader private constructor(private val context: Context) {
         val id: String, val name: String, val words: Int, val sha256: String,
         val size: Long, val variant: String, val generatedAt: String,
         val github: String, val gitee: String,
+        val lang: String = "en",   // 语言代码，老 manifest 无此字段时默认英语
+        val source: String = "",   // 数据来源，词库页展示供用户知情
+        val license: String = "",
     )
 
     private val cacheDir get() = File(context.cacheDir, "decks").apply { mkdirs() }
@@ -71,7 +74,10 @@ class DeckDownloader private constructor(private val context: Context) {
                     sha256 = o.optString("sha256"),
                     size = o.optLong("size"),
                     variant = o.optString("variant", "full"),
-                    generatedAt = root.optString("generatedAt"),
+                    generatedAt = o.optString("generatedAt", root.optString("generatedAt")),
+                    lang = o.optString("lang", "en").ifBlank { "en" },
+                    source = o.optString("source"),
+                    license = o.optString("license"),
                     github = files.optString("github"),
                     gitee = files.optString("gitee"),
                 ).takeIf { it.id.isNotBlank() && it.sha256.isNotBlank() }
@@ -169,7 +175,7 @@ class DeckDownloader private constructor(private val context: Context) {
 
     companion object {
         // 固定 tag：Gitee 不支持 releases/latest/download 别名，必须写明确 tag。
-        const val DECK_TAG = "decks-20261129"
+        const val DECK_TAG = "decks-20261202"
         const val DEFAULT_MANIFEST_GITHUB =
             "https://github.com/addycloud/CrushWord-Decks/releases/download/$DECK_TAG/manifest.json"
         const val DEFAULT_MANIFEST_GITEE =

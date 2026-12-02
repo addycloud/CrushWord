@@ -29,7 +29,7 @@ object WidgetActionCallback : ActionCallback {
         if (action == "copy" || action == "speak") {
             val card = repo.currentCard(widgetId) ?: return
             if (action == "copy") CopyBridgeActivity.start(context, card.w, card.ph, card.d)
-            else SpeakActivity.start(context, card.w)
+            else SpeakActivity.start(context, card.w, card.wordId)
             return
         }
 

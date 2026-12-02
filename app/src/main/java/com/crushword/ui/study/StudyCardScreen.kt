@@ -63,7 +63,7 @@ fun StudyCardScreen(
     }
 
     fun speak() {
-        card?.let { com.crushword.study.TtsHolder.speakAsync(context, it.w) }
+        card?.let { com.crushword.study.TtsHolder.speakAsync(context, it.w, it.wordId) }
     }
 
     fun toggleStar() {

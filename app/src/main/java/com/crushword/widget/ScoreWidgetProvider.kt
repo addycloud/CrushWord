@@ -313,7 +313,7 @@ class ScoreActionReceiver : BroadcastReceiver() {
                     }
                     "speak" -> {
                         // 直接后台朗读，不启动 Activity，不会把 App 拉到前台。
-                        repo.currentCard(widgetId)?.let { TtsHolder.speakAsync(appContext, it.w) }
+                        repo.currentCard(widgetId)?.let { TtsHolder.speakAsync(appContext, it.w, it.wordId) }
                     }
                     "star" -> {
                         repo.currentCard(widgetId)?.let {

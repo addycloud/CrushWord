@@ -40,7 +40,7 @@ class BrowseActionReceiver : BroadcastReceiver() {
                         StackBrowseProvider.refreshOne(app, widgetId)
                     }
                     "speak" -> {
-                        currentCard(app, category, widgetId)?.let { TtsHolder.speakAsync(app, it.w) }
+                        currentCard(app, category, widgetId)?.let { TtsHolder.speakAsync(app, it.w, it.wordId) }
                     }
                     "star" -> {
                         val card = currentCard(app, category, widgetId)
@@ -61,7 +61,7 @@ class BrowseActionReceiver : BroadcastReceiver() {
                         val wordId = intent.getStringExtra(EXTRA_WORD_ID)
                         when (Preferences.get(app).cardClickAction.first()) {
                             WidgetClickAction.SPEAK -> wordId?.let { id ->
-                                repo.cardById(id)?.let { TtsHolder.speakAsync(app, it.w) }
+                                repo.cardById(id)?.let { TtsHolder.speakAsync(app, it.w, it.wordId) }
                             }
                             WidgetClickAction.COPY -> wordId?.let { id ->
                                 repo.cardById(id)?.let { CopyBridgeActivity.start(context, it.w, it.ph, it.d) }
