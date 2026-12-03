@@ -37,8 +37,8 @@ enum class IntervalMode(val key: String, val label: String) {
 /** 方案 E 速览小组件的分类 */
 enum class BrowseCategory(val key: String, val label: String) {
     ALL("all", "全部词库"),
-    UNFAMILIAR("unfamiliar", "不熟 f≤1"),
-    UNKNOWN("unknown", "陌生 f=0"),
+    UNFAMILIAR("unfamiliar", "不熟 0<f≤1"),
+    UNKNOWN("unknown", "未学习 f=0"),
     DUE("due", "今日待复习"),
     MASTERED("mastered", "已掌握");
     companion object { fun from(s: String?) = entries.firstOrNull { it.key == s } ?: ALL }

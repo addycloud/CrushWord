@@ -176,6 +176,28 @@ interface WordDao {
     @Query("SELECT starred FROM word_progress WHERE wordId = :wordId")
     suspend fun starredOf(wordId: String): Int?
 
+    @Query("SELECT missCount FROM word_progress WHERE wordId = :wordId")
+    suspend fun missCountOf(wordId: String): Int?
+
+    /** 陌生词：累计"没记住">=3 次的词，供独立 Tab 查看（与重点词同款列表）。 */
+    @Query("""
+        SELECT e.wordId, e.w, e.ph, e.pos, e.d,
+               p.familiarity, p.status, p.dueAt
+        FROM word_progress p JOIN word_entry e ON e.wordId = p.wordId
+        WHERE p.missCount >= :threshold ORDER BY p.missCount DESC, p.updatedAt DESC LIMIT :limit
+    """)
+    suspend fun unfamiliarWords(threshold: Int, limit: Int = 2000): List<Candidate>
+
+    /** 从陌生词列表移出：清零累计负面点数，并把熟悉度恢复到 0（不再为负）。 */
+    @Query("""
+        UPDATE word_progress
+        SET missCount = 0,
+            familiarity = CASE WHEN familiarity < 0 THEN 0 ELSE familiarity END,
+            updatedAt = :now
+        WHERE wordId = :wordId
+    """)
+    suspend fun resetMiss(wordId: String, now: Long)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addLog(log: ReviewLog)
 
@@ -208,7 +230,7 @@ interface WordDao {
         JOIN word_progress p ON p.wordId = dw.wordId
         WHERE dw.deckId = :deckId
           AND (
-            (:category = 'unfamiliar' AND p.familiarity <= 1 AND p.status != 'MASTERED') OR
+            (:category = 'unfamiliar' AND p.familiarity != 0 AND p.familiarity <= 1 AND p.status != 'MASTERED') OR
             (:category = 'unknown'    AND p.familiarity = 0  AND p.status != 'MASTERED') OR
             (:category = 'due'        AND p.dueAt <= :now    AND p.status != 'MASTERED') OR
             (:category = 'mastered'   AND p.status = 'MASTERED')
@@ -270,10 +292,11 @@ interface WordDao {
     @Query("SELECT COUNT(*) FROM word_progress WHERE status = 'MASTERED'")
     suspend fun countMastered(): Int
 
-    /** 学习中 = 非掌握且已至少复习过一次（familiarity > 0），与"陌生"互斥。 */
-    @Query("SELECT COUNT(*) FROM word_progress WHERE status != 'MASTERED' AND familiarity > 0")
+    /** 学习中 = 非掌握且已学习过（familiarity != 0，含负分），与"未学习"互斥。 */
+    @Query("SELECT COUNT(*) FROM word_progress WHERE status != 'MASTERED' AND familiarity != 0")
     suspend fun countLearning(): Int
 
+    /** 未学习 = 从未打分过（familiarity = 0）且非掌握，不代表"陌生"。 */
     @Query("SELECT COUNT(*) FROM word_progress WHERE familiarity = 0 AND status != 'MASTERED'")
     suspend fun countUnknown(): Int
 

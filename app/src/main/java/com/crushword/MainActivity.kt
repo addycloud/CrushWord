@@ -171,6 +171,7 @@ private fun MainScreen(
     var installed by remember { mutableStateOf<List<DeckMeta>>(emptyList()) }
     var mastered by remember { mutableStateOf<List<Candidate>>(emptyList()) }
     var starredWords by remember { mutableStateOf<List<Candidate>>(emptyList()) }
+    var unfamiliarWords by remember { mutableStateOf<List<Candidate>>(emptyList()) }
     var mirror by remember { mutableStateOf(MirrorMode.AUTO) }
     var interval by remember { mutableStateOf(IntervalMode.STANDARD) }
     var recheck by remember { mutableStateOf(true) }
@@ -190,6 +191,7 @@ private fun MainScreen(
             installed = dao.allDeckMeta()
             mastered = DeckRepository.get(ctx).masteredWords()
             starredWords = ProgressRepository.get(ctx).starredWords()
+            unfamiliarWords = ProgressRepository.get(ctx).unfamiliarWords()
             currentDeck = Preferences.get(ctx).deckId.first()
             mirror = Preferences.get(ctx).mirrorMode.first()
             interval = Preferences.get(ctx).intervalMode.first()
@@ -204,7 +206,7 @@ private fun MainScreen(
         if (browseRequestSeq > 0L) tab = targetTab
     }
 
-    val tabs = listOf("刷词", "速览", "造句", "词库", "已掌握", "重点", "小组件", "统计", "设置")
+    val tabs = listOf("刷词", "速览", "造句", "词库", "已掌握", "重点", "陌生", "小组件", "统计", "设置")
     // 底部只放 4 个高频页面；次级页面收进右上角「更多」，无需横向滑动。
     val primaryTabs = listOf(0, 1, 2, 3)
     val primaryIcons = listOf("🏠", "📖", "✍️", "📚")
@@ -226,7 +228,7 @@ private fun MainScreen(
                         expanded = moreExpanded,
                         onDismissRequest = { moreExpanded = false },
                     ) {
-                        (4..8).forEach { i ->
+                        (4..9).forEach { i ->
                             DropdownMenuItem(
                                 text = { Text(tabs[i]) },
                                 onClick = { moreExpanded = false; goTo(i) },
@@ -336,9 +338,19 @@ private fun MainScreen(
                         }
                     },
                 )
-                6 -> WidgetManageScreen()
-                7 -> StatsScreen(stats)
-                8 -> SettingsTab(mirror, interval, recheck, status,
+                6 -> UnfamiliarTab(
+                    words = unfamiliarWords,
+                    onReset = { id ->
+                        scope.launch {
+                            ProgressRepository.get(ctx).resetMiss(id)
+                            refreshMeta()
+                            CrushWordWidgetReceiver.refreshAll(ctx)
+                        }
+                    },
+                )
+                7 -> WidgetManageScreen()
+                8 -> StatsScreen(stats)
+                9 -> SettingsTab(mirror, interval, recheck, status,
                     onMirror = { m -> scope.launch { Preferences.get(ctx).setMirror(m); mirror = m } },
                     onInterval = { v -> scope.launch { Preferences.get(ctx).setIntervalMode(v); interval = v } },
                     onRecheck = { on -> scope.launch { Preferences.get(ctx).setRecheckEnabled(on); recheck = on } },
@@ -628,7 +640,8 @@ private fun BrowseCard(card: Candidate, modifier: Modifier = Modifier) {
             Spacer(Modifier.height(16.dp))
             Text(
                 "浏览模式 · 不计入进度  " +
-                    "●".repeat(card.familiarity) + "○".repeat(5 - card.familiarity),
+                    "●".repeat(card.familiarity.coerceIn(0, 5)) +
+                    "○".repeat(5 - card.familiarity.coerceIn(0, 5)),
                 color = Color(0xFF9AA4B8), fontSize = 12.sp,
             )
         }
@@ -849,6 +862,58 @@ private fun MasteredTab(words: List<Candidate>, onRestore: (String) -> Unit) {
                     headlineContent = { Text(w.w) },
                     supportingContent = { Text(w.d, maxLines = 2) },
                     trailingContent = { TextButton(onClick = { onRestore(w.wordId) }) { Text("恢复复习") } },
+                )
+            }
+        }
+    }
+}
+
+/** 陌生词 Tab：累计没记住>=3 的词，列表 + 搜索 + 发音 + 移出（清零负面点数）。 */
+@Composable
+private fun UnfamiliarTab(words: List<Candidate>, onReset: (String) -> Unit) {
+    val ctx = LocalContext.current
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(words, query) {
+        if (query.isBlank()) words
+        else words.filter { it.w.contains(query, true) || it.d.contains(query, true) }
+    }
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("搜索单词或释义") },
+            singleLine = true,
+            trailingIcon = {
+                if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("清空") }
+            },
+        )
+        Spacer(Modifier.height(4.dp))
+        Text("累计点 3 次「没记住」自动进入；共 ${filtered.size} 词",
+            style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+        if (filtered.isEmpty()) {
+            Box(Modifier.fillMaxSize(), Alignment.Center) {
+                Text(
+                    if (words.isEmpty()) "还没有陌生词：连续点 3 次「没记住」的词会出现在这里"
+                    else "没有匹配的词",
+                    color = Color.Gray,
+                )
+            }
+            return@Column
+        }
+        LazyColumn {
+            items(filtered) { w ->
+                ListItem(
+                    headlineContent = { Text(w.w) },
+                    supportingContent = { Text(w.d, maxLines = 2) },
+                    trailingContent = {
+                        Row {
+                            TextButton(onClick = {
+                                com.crushword.study.TtsHolder.speakAsync(ctx, w.w, w.wordId)
+                            }) { Text("🔊") }
+                            TextButton(onClick = { onReset(w.wordId) }) { Text("移出") }
+                        }
+                    },
                 )
             }
         }

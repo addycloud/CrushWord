@@ -45,10 +45,10 @@ class CrushWordWidgetReceiver : AppWidgetProvider() {
         private const val FEEDBACK_MS = 1_800L
 
         private val ACTION_LABELS = mapOf(
-            "down" to "陌生", "left" to "生疏", "right" to "熟悉", "up" to "掌握",
+            "down" to "没记住", "right" to "熟悉+1", "up" to "已掌握",
         )
         private val ACTION_VIEWS = mapOf(
-            "down" to R.id.score_down, "left" to R.id.score_left,
+            "down" to R.id.score_down,
             "right" to R.id.score_right, "up" to R.id.score_up,
         )
 
@@ -122,7 +122,10 @@ class CrushWordWidgetReceiver : AppWidgetProvider() {
                 rv.setTextViewText(R.id.score_ph, card.ph)
                 rv.setViewVisibility(R.id.score_ph, if (card.ph.isBlank()) View.GONE else View.VISIBLE)
                 rv.setTextViewText(R.id.score_def, card.d.replace('\n', ' '))
-                rv.setTextViewText(R.id.score_fam, dots(card.familiarity))
+                val miss = runCatching {
+                    ProgressRepository.get(context).missCountOf(card.wordId)
+                }.getOrDefault(0)
+                rv.setTextViewText(R.id.score_fam, dots(card.familiarity, miss))
                 rv.setViewVisibility(R.id.score_fam, View.VISIBLE)
                 val starred = runCatching {
                     ProgressRepository.get(context).isStarred(card.wordId)
@@ -197,7 +200,7 @@ class CrushWordWidgetReceiver : AppWidgetProvider() {
             }
             // 每次渲染都显式设置四个按钮的背景色。
             val actionBg = mapOf(
-                "down" to t.btnDown, "left" to t.btnLeft,
+                "down" to t.btnDown,
                 "right" to t.btnRight, "up" to t.btnUp,
             )
             ACTION_VIEWS.forEach { (action, viewId) ->
@@ -285,9 +288,11 @@ class CrushWordWidgetReceiver : AppWidgetProvider() {
             )
         }
 
-        private fun dots(f: Int): String {
+        /** 熟悉度圆点 + 负面点数（没记住次数）；负分用实心点显示，累计次数以「-N」标注。 */
+        private fun dots(f: Int, miss: Int = 0): String {
             val v = f.coerceIn(0, 5)
-            return "●".repeat(v) + "○".repeat(5 - v)
+            val base = "●".repeat(v) + "○".repeat(5 - v)
+            return if (miss > 0) "$base  -$miss" else base
         }
     }
 }

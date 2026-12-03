@@ -25,17 +25,16 @@ fun StatsScreen(stats: Stats?) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StatCard("已掌握", stats.mastered, Color(0xFF4338CA), Modifier.weight(1f))
             StatCard("学习中", stats.learning, Color(0xFF15803D), Modifier.weight(1f))
-            StatCard("陌生", stats.unknown, Color(0xFFB91C1C), Modifier.weight(1f))
+            StatCard("未学习", stats.unknown, Color(0xFF6B7280), Modifier.weight(1f))
         }
         Spacer(Modifier.height(24.dp))
         Text("动作累计", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(12.dp))
         BarChart(
             bars = listOf(
-                Bar("← 生疏", stats.left, Color(0xFFB45309)),
-                Bar("→ 熟悉", stats.right, Color(0xFF15803D)),
-                Bar("↑ 掌握", stats.up, Color(0xFF4338CA)),
-                Bar("↓ 陌生", stats.down, Color(0xFFB91C1C)),
+                Bar("熟悉+1", stats.right, Color(0xFF15803D)),
+                Bar("已掌握", stats.up, Color(0xFF4338CA)),
+                Bar("没记住", stats.down, Color(0xFFB91C1C)),
                 Bar("撤销", stats.undo, Color(0xFF6B7280)),
             ),
             modifier = Modifier.fillMaxWidth().height(180.dp),

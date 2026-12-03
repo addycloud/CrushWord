@@ -52,6 +52,8 @@ data class WordProgress(
     val updatedAt: Long = 0L,
     @ColumnInfo(defaultValue = "0")
     val starred: Int = 0,            // 1 = 重点词（⭐），跨词书共享
+    @ColumnInfo(defaultValue = "0")
+    val missCount: Int = 0,          // "没记住"累计次数（负面点数），>=3 进入陌生词列表
 )
 
 /** 每个桌面实例各自占用的当前词，防止多个 widget 撞到同一个词。 */

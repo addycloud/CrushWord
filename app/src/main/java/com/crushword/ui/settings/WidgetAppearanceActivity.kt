@@ -83,10 +83,9 @@ private val FIELDS = listOf(
     ThemeField("meta", "熟悉度 / 状态", { it.meta }) { t, v -> t.copy(meta = v) },
     ThemeField("miniButton", "复制 / 发音按钮", { it.miniButton }) { t, v -> t.copy(miniButton = v) },
     ThemeField("miniButtonText", "小按钮文字", { it.miniButtonText }) { t, v -> t.copy(miniButtonText = v) },
-    ThemeField("btnDown", "陌生按钮", { it.btnDown }) { t, v -> t.copy(btnDown = v) },
-    ThemeField("btnLeft", "生疏按钮", { it.btnLeft }) { t, v -> t.copy(btnLeft = v) },
-    ThemeField("btnRight", "熟悉按钮", { it.btnRight }) { t, v -> t.copy(btnRight = v) },
-    ThemeField("btnUp", "掌握按钮", { it.btnUp }) { t, v -> t.copy(btnUp = v) },
+    ThemeField("btnDown", "没记住按钮", { it.btnDown }) { t, v -> t.copy(btnDown = v) },
+    ThemeField("btnRight", "熟悉+1 按钮", { it.btnRight }) { t, v -> t.copy(btnRight = v) },
+    ThemeField("btnUp", "已掌握按钮", { it.btnUp }) { t, v -> t.copy(btnUp = v) },
     ThemeField("actionButtonText", "打分按钮文字", { it.actionButtonText }) { t, v -> t.copy(actionButtonText = v) },
 )
 
@@ -419,7 +418,7 @@ private fun Preview(t: WidgetTheme, alpha: Float = 1f) {
         Text("●●○○○", color = Color(t.meta), fontSize = 12.sp)
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(t.btnDown, t.btnLeft, t.btnRight, t.btnUp).forEach { c ->
+            listOf(t.btnDown, t.btnRight, t.btnUp).forEach { c ->
                 Text(
                     "打分", color = Color(t.actionButtonText), fontSize = 11.sp,
                     modifier = Modifier.background(Color(c), RoundedCornerShape(8.dp)).padding(8.dp),

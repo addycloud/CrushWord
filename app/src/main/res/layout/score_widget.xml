@@ -130,19 +130,7 @@
             android:layout_marginEnd="3dp"
             android:background="#B91C1C"
             android:gravity="center"
-            android:text="陌生"
-            android:textColor="#FFFFFF"
-            android:textSize="11sp" />
-
-        <TextView
-            android:id="@+id/score_left"
-            android:layout_width="0dp"
-            android:layout_height="32dp"
-            android:layout_weight="1"
-            android:layout_marginEnd="3dp"
-            android:background="#B45309"
-            android:gravity="center"
-            android:text="生疏"
+            android:text="没记住"
             android:textColor="#FFFFFF"
             android:textSize="11sp" />
 
@@ -154,7 +142,7 @@
             android:layout_marginEnd="3dp"
             android:background="#15803D"
             android:gravity="center"
-            android:text="熟悉"
+            android:text="熟悉+1"
             android:textColor="#FFFFFF"
             android:textSize="11sp" />
 
@@ -165,7 +153,7 @@
             android:layout_weight="1"
             android:background="#4338CA"
             android:gravity="center"
-            android:text="掌握"
+            android:text="已掌握"
             android:textColor="#FFFFFF"
             android:textSize="11sp" />
     </LinearLayout>

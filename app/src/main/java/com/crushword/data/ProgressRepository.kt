@@ -59,7 +59,11 @@ class ProgressRepository private constructor(private val context: Context) {
 
     private data class Snapshot(val f: Int, val status: String, val dueAt: Long, val cooldown: Long)
 
-    /** 四向动作：LEFT -1 / RIGHT +1 / UP 掌握 / DOWN 陌生。 */
+    /**
+     * 打分动作（三按钮 + 一个兼容旧 PendingIntent 的动作）：
+     * down=没记住（熟悉度 -1，允许负分，累计负面点数）/ right=熟悉 +1 / up=已掌握。
+     * left 为旧版"生疏"按钮的兼容入口，保留原 -1 语义（界面已不再提供该按钮）。
+     */
     suspend fun act(widgetId: Int, action: String): ActionResult = mutex.withLock {
         val now = System.currentTimeMillis()
         val sessionStart = prefs.touchSession(now)
@@ -82,6 +86,7 @@ class ProgressRepository private constructor(private val context: Context) {
                 dao.addLog(ReviewLog(0, currentId, "LEFT", now, prefs.deckId.first()))
             }
             "right" -> {
+                // 熟悉 +1：从负数恢复时也走 +1，上限 5
                 val f = (progress.familiarity + 1).coerceAtMost(5)
                 dao.upsertProgress(progress.copy(
                     familiarity = f,
@@ -93,11 +98,16 @@ class ProgressRepository private constructor(private val context: Context) {
             }
             "up" -> {
                 dao.markMastered(currentId, now)
+                // 已掌握：清零累计负面点数，自动移出陌生词列表
+                dao.progress(currentId)?.let { dao.upsertProgress(it.copy(missCount = 0)) }
                 dao.addLog(ReviewLog(0, currentId, "UP", now, prefs.deckId.first()))
             }
             "down" -> {
+                // 没记住：熟悉度 -1（允许负分，下限 -5）+ 累计负面点数；>=3 进陌生词列表
+                val f = (progress.familiarity - 1).coerceAtLeast(-5)
                 dao.upsertProgress(progress.copy(
-                    familiarity = 0,
+                    familiarity = f,
+                    missCount = progress.missCount + 1,
                     status = "LEARNING",
                     dueAt = now + TEN_MIN,
                     cooldownUntil = now + THREE_MIN,
@@ -120,7 +130,7 @@ class ProgressRepository private constructor(private val context: Context) {
             "left" -> "熟悉度 -1"
             "right" -> "熟悉度 +1"
             "up" -> "已掌握"
-            "down" -> "已标记陌生"
+            "down" -> "没记住 · 熟悉度 -1"
             else -> ""
         }
         claimNext(widgetId, sessionStart, now, feedback)
@@ -140,8 +150,9 @@ class ProgressRepository private constructor(private val context: Context) {
             dueAt = snap.prevDueAt,
             cooldownUntil = snap.prevCooldownUntil,
             updatedAt = now,
-            // 快照不含 starred；保留现有重点标记不被撤销清掉
+            // 快照不含 starred/missCount；保留现有重点标记与负面点数不被撤销清掉
             starred = dao.progress(snap.wordId)?.starred ?: 0,
+            missCount = dao.progress(snap.wordId)?.missCount ?: 0,
         ))
         dao.upsertSession(WidgetSession(widgetId, snap.wordId, now))
         prefs.removeRecent(snap.wordId)
@@ -222,6 +233,19 @@ class ProgressRepository private constructor(private val context: Context) {
 
     suspend fun starredWords(): List<Candidate> = dao.starredWords()
 
+    // ---------- 陌生词（累计"没记住">=3） ----------
+
+    /** 陌生词列表（按负面点数降序）。 */
+    suspend fun unfamiliarWords(): List<Candidate> = dao.unfamiliarWords(UNFAMILIAR_THRESHOLD)
+
+    /** 某词的"没记住"累计次数，供卡片显示负面点数。 */
+    suspend fun missCountOf(wordId: String): Int = dao.missCountOf(wordId) ?: 0
+
+    /** 从陌生词列表移出：清零负面点数、熟悉度不再为负。 */
+    suspend fun resetMiss(wordId: String) {
+        dao.resetMiss(wordId, System.currentTimeMillis())
+    }
+
     /** 把指定词设为某 widget 的当前卡（小组件点进来时定位到那张词卡）。 */
     suspend fun focusCard(widgetId: Int, wordId: String): Candidate? {
         val card = dao.candidateById(wordId) ?: return null
@@ -295,6 +319,8 @@ class ProgressRepository private constructor(private val context: Context) {
         private const val UNDO_WINDOW_MS = 5_000L
         private const val MASTERED_RECHECK_MS = 30L * 24 * 60 * 60 * 1000
         private const val BATCH = 10
+        /** 累计"没记住"达到该次数即进入陌生词列表。 */
+        const val UNFAMILIAR_THRESHOLD = 3
         /** 速览上限：StackView 的 RemoteViewsService 一次装载过多会卡在"正在加载"，
          *  取一个流畅上限（高频词优先，dw.i 升序）。App 内速览页同样受此约束。 */
         const val BROWSE_LIMIT = 2_000

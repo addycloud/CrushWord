@@ -28,11 +28,12 @@ import com.crushword.data.Candidate
 import com.crushword.data.ProgressRepository
 import com.crushword.widget.CrushWordWidgetReceiver
 import com.crushword.widget.browse.StackBrowseProvider
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
  * 刷题卡：APP 首页与桌面打分小组件共用同一套 ProgressRepository 语义与操作逻辑。
- * APP 内与小组件一致：点击四向按钮打分（↓陌生 ←生疏 →熟悉 ↑掌握），卡片按动作方向飞出。
+ * APP 内与小组件一致：点击三向按钮打分（没记住 / 熟悉+1 / 已掌握），卡片按动作方向飞出。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,6 +51,9 @@ fun StudyCardScreen(
     var feedback by remember { mutableStateOf("") }
     var exchange by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var starred by remember { mutableStateOf(false) }
+    var missCount by remember { mutableIntStateOf(0) }
+    // 反馈提示显示一段时间后自动消失（小组件用 Handler，App 用 LaunchedEffect）
+    var feedbackSeq by remember { mutableLongStateOf(0L) }
     var lastActAt by remember { mutableLongStateOf(0L) }
     // 最近一次动作方向，决定卡片飞出动画；默认 right 避免首次组合时无方向
     var swipeDir by remember { mutableStateOf("right") }
@@ -59,6 +63,7 @@ fun StudyCardScreen(
         card = c
         exchange = c?.let { repo.exchangeOf(it.wordId) } ?: emptyMap()
         starred = c?.let { repo.isStarred(it.wordId) } ?: false
+        missCount = c?.let { repo.missCountOf(it.wordId) } ?: 0
         c?.let { repo.touchSeen(it.wordId) }
     }
 
@@ -95,9 +100,18 @@ fun StudyCardScreen(
         scope.launch {
             val r = repo.act(widgetId, action)
             feedback = r.feedback
+            feedbackSeq += 1
             showCard(r.nextWord)
             CrushWordWidgetReceiver.refreshAll(context)
             StackBrowseProvider.refreshAll(context)
+        }
+    }
+
+    // 打分/掌握提示约 1.8 秒后自动消失，不再一直挂在页面上
+    LaunchedEffect(feedbackSeq) {
+        if (feedbackSeq > 0L) {
+            delay(1800)
+            feedback = ""
         }
     }
 
@@ -108,7 +122,7 @@ fun StudyCardScreen(
             StudyCardBody(
                 card = card, exchange = exchange, feedback = feedback,
                 swipeDir = swipeDir, onAct = { act(it) },
-                starred = starred,
+                starred = starred, missCount = missCount,
                 onSpeak = { speak() }, onToggleStar = { toggleStar() },
             )
         }
@@ -136,6 +150,7 @@ private fun StudyCardBody(
     swipeDir: String,
     onAct: (String) -> Unit,
     starred: Boolean = false,
+    missCount: Int = 0,
     onSpeak: () -> Unit = {},
     onToggleStar: () -> Unit = {},
 ) {
@@ -144,7 +159,7 @@ private fun StudyCardBody(
         return
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("点击下方按钮打分，与小组件操作一致", color = Color(0xFF9AA4B8), fontSize = 13.sp)
+        Text("没记住 · 熟悉+1 · 已掌握，与小组件操作一致", color = Color(0xFF9AA4B8), fontSize = 13.sp)
         Spacer(Modifier.height(8.dp))
 
         Box(Modifier.fillMaxWidth(0.96f).height(390.dp), Alignment.Center) {
@@ -193,10 +208,10 @@ private fun StudyCardBody(
                             textAlign = TextAlign.Center, maxLines = 5,
                         )
                         Spacer(Modifier.height(12.dp))
-                        Text(
-                            "●".repeat(target.familiarity) + "○".repeat(5 - target.familiarity),
-                            color = Color(0xFF5B6DF5), fontSize = 16.sp,
-                        )
+                        val fam = target.familiarity.coerceIn(0, 5)
+                        val famText = "●".repeat(fam) + "○".repeat(5 - fam) +
+                            if (missCount > 0) "  -$missCount" else ""
+                        Text(famText, color = Color(0xFF5B6DF5), fontSize = 16.sp)
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             OutlinedButton(onClick = onSpeak, enabled = true) { Text("🔊 发音") }
@@ -222,16 +237,15 @@ private fun StudyCardBody(
             Text(feedback, color = Color(0xFFFFD166), fontSize = 14.sp)
         }
         Spacer(Modifier.height(10.dp))
-        // 四向打分按钮：与小组件完全同款（布局/文案/配色一一对应）
+        // 三向打分按钮：与小组件完全同款（布局/文案/配色一一对应）
         Row(
             Modifier.fillMaxWidth(0.96f),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             val btns = listOf(
-                Triple("down", "陌生", Color(0xFFB91C1C)),
-                Triple("left", "生疏", Color(0xFFB45309)),
-                Triple("right", "熟悉", Color(0xFF15803D)),
-                Triple("up", "掌握", Color(0xFF4338CA)),
+                Triple("down", "没记住", Color(0xFFB91C1C)),
+                Triple("right", "熟悉+1", Color(0xFF15803D)),
+                Triple("up", "已掌握", Color(0xFF4338CA)),
             )
             btns.forEach { (action, label, color) ->
                 Button(

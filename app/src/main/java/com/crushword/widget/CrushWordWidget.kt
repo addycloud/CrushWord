@@ -240,4 +240,7 @@ private fun MiniButton(label: String, action: String, bg: Int) {
     )
 }
 
-private fun familiarityDots(f: Int): String = "●".repeat(f) + "○".repeat(5 - f)
+private fun familiarityDots(f: Int): String {
+    val v = f.coerceIn(0, 5)
+    return "●".repeat(v) + "○".repeat(5 - v)
+}

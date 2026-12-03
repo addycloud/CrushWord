@@ -15,7 +15,7 @@ import androidx.room.RoomDatabase
         DeckMeta::class,
         UndoSnapshot::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class WordDatabase : RoomDatabase() {
@@ -89,6 +89,16 @@ abstract class WordDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v4→v5：新增 missCount（没记住累计次数，负面点数）。
+         * 只加一列带 DEFAULT 0，绝不重建表——重建表曾导致 schema 校验失败闪退。
+         */
+        private val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE word_progress ADD COLUMN missCount INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile
         private var INSTANCE: WordDatabase? = null
 
@@ -97,7 +107,7 @@ abstract class WordDatabase : RoomDatabase() {
                 context.applicationContext,
                 WordDatabase::class.java,
                 "crushword.db",
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { INSTANCE = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { INSTANCE = it }
         }
     }
 }
