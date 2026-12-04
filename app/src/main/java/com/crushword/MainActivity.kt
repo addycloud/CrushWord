@@ -175,6 +175,7 @@ private fun MainScreen(
     var mirror by remember { mutableStateOf(MirrorMode.AUTO) }
     var interval by remember { mutableStateOf(IntervalMode.STANDARD) }
     var recheck by remember { mutableStateOf(true) }
+    var autoSpeak by remember { mutableStateOf(false) }
     var stats by remember { mutableStateOf<Stats?>(null) }
     var currentDeck by remember { mutableStateOf("") }
     var downloadingDeck by remember { mutableStateOf<String?>(null) }
@@ -196,6 +197,7 @@ private fun MainScreen(
             mirror = Preferences.get(ctx).mirrorMode.first()
             interval = Preferences.get(ctx).intervalMode.first()
             recheck = Preferences.get(ctx).recheckEnabled.first()
+            autoSpeak = Preferences.get(ctx).widgetAutoSpeak.first()
             stats = ProgressRepository.get(ctx).stats()
         }
     }
@@ -350,10 +352,11 @@ private fun MainScreen(
                 )
                 7 -> WidgetManageScreen()
                 8 -> StatsScreen(stats)
-                9 -> SettingsTab(mirror, interval, recheck, status,
+                9 -> SettingsTab(mirror, interval, recheck, autoSpeak, status,
                     onMirror = { m -> scope.launch { Preferences.get(ctx).setMirror(m); mirror = m } },
                     onInterval = { v -> scope.launch { Preferences.get(ctx).setIntervalMode(v); interval = v } },
                     onRecheck = { on -> scope.launch { Preferences.get(ctx).setRecheckEnabled(on); recheck = on } },
+                    onAutoSpeak = { on -> scope.launch { Preferences.get(ctx).setWidgetAutoSpeak(on); autoSpeak = on } },
                     onTemplate = { t -> scope.launch { Preferences.get(ctx).setCopyTemplate(t) } },
                 )
             }
@@ -973,9 +976,9 @@ private fun StarredTab(words: List<Candidate>, onUnstar: (String) -> Unit) {
 
 @Composable
 private fun SettingsTab(
-    mirror: MirrorMode, interval: IntervalMode, recheck: Boolean, status: String,
+    mirror: MirrorMode, interval: IntervalMode, recheck: Boolean, autoSpeak: Boolean, status: String,
     onMirror: (MirrorMode) -> Unit, onInterval: (IntervalMode) -> Unit,
-    onRecheck: (Boolean) -> Unit, onTemplate: (String) -> Unit,
+    onRecheck: (Boolean) -> Unit, onAutoSpeak: (Boolean) -> Unit, onTemplate: (String) -> Unit,
 ) {
     var template by remember { mutableStateOf("{word}\n{ph}\n{def}") }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
@@ -999,6 +1002,16 @@ private fun SettingsTab(
             Switch(recheck, onCheckedChange = onRecheck)
             Spacer(Modifier.width(8.dp))
             Text("掌握后 30 天保持性复测")
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(autoSpeak, onCheckedChange = onAutoSpeak)
+            Spacer(Modifier.width(8.dp))
+            Column {
+                Text("打分小组件切词后自动发音")
+                Text("打分换新词时自动朗读，默认关闭以避免打扰",
+                    style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+            }
         }
         Spacer(Modifier.height(16.dp))
         Text("复制模板", style = MaterialTheme.typography.titleMedium)

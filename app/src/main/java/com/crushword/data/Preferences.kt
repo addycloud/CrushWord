@@ -65,6 +65,7 @@ class Preferences private constructor(private val context: Context) {
         val AI_BASE_URL = stringPreferencesKey("ai_base_url")
         val AI_KEY = stringPreferencesKey("ai_key")
         val AI_MODEL = stringPreferencesKey("ai_model")
+        val WIDGET_AUTO_SPEAK = booleanPreferencesKey("widget_auto_speak")
 
         fun browseCategory(widgetId: Int) = stringPreferencesKey("browse_category_$widgetId")
 
@@ -92,6 +93,10 @@ class Preferences private constructor(private val context: Context) {
     }
     val cardClickAction: Flow<WidgetClickAction> = AppDataStore.get(context).data.map {
         WidgetClickAction.from(it[Keys.CARD_CLICK_ACTION])
+    }
+    /** 打分小组件切到新词后自动发音，默认关闭（避免桌面频繁出声）。 */
+    val widgetAutoSpeak: Flow<Boolean> = AppDataStore.get(context).data.map {
+        it[Keys.WIDGET_AUTO_SPEAK] ?: false
     }
 
     /** AI 造句诊断：兼容 OpenAI / Anthropic 接口，默认 DeepSeek。 */
@@ -127,6 +132,8 @@ class Preferences private constructor(private val context: Context) {
         AppDataStore.get(context).edit { it[Keys.widgetTheme(type)] = theme.toJson() }
     suspend fun setCardClickAction(action: WidgetClickAction) =
         AppDataStore.get(context).edit { it[Keys.CARD_CLICK_ACTION] = action.key }
+    suspend fun setWidgetAutoSpeak(on: Boolean) =
+        AppDataStore.get(context).edit { it[Keys.WIDGET_AUTO_SPEAK] = on }
     suspend fun setAiConfig(protocol: AiProtocol, baseUrl: String, key: String, model: String) =
         AppDataStore.get(context).edit { p ->
             p[Keys.AI_PROTOCOL] = protocol.key

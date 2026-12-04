@@ -329,7 +329,19 @@ class ScoreActionReceiver : BroadcastReceiver() {
                             CrushWordWidgetReceiver.scheduleFeedbackClear(appContext, widgetId)
                         }
                     }
-                    else -> repo.act(widgetId, action)
+                    else -> {
+                        // 打分切词：拿到新卡后，若开启「切词自动发音」则后台朗读新词。
+                        // 只在这里触发（copy/speak/star 不算切词），避免重复朗读。
+                        val result = repo.act(widgetId, action)
+                        val autoSpeak = runCatching {
+                            Preferences.get(appContext).widgetAutoSpeak.first()
+                        }.getOrDefault(false)
+                        if (autoSpeak) {
+                            result.nextWord?.let { next ->
+                                TtsHolder.speakAsync(appContext, next.w, next.wordId)
+                            }
+                        }
+                    }
                 }
                 CrushWordWidgetReceiver.refreshAll(appContext)
             } catch (t: Throwable) {

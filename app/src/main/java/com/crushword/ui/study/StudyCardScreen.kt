@@ -158,103 +158,115 @@ private fun StudyCardBody(
         Text("全部掌握或词库为空", color = Color.Gray, fontSize = 18.sp)
         return
     }
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("没记住 · 熟悉+1 · 已掌握，与小组件操作一致", color = Color(0xFF9AA4B8), fontSize = 13.sp)
-        Spacer(Modifier.height(8.dp))
+    // 反馈提示改为覆盖层：不参与 Column 排布，出现/消失时卡片和按钮位置完全不变。
+    Box(Modifier.fillMaxWidth(0.96f)) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("没记住 · 熟悉+1 · 已掌握，与小组件操作一致", color = Color(0xFF9AA4B8), fontSize = 13.sp)
+            Spacer(Modifier.height(8.dp))
 
-        Box(Modifier.fillMaxWidth(0.96f).height(390.dp), Alignment.Center) {
-            AnimatedContent(
-                targetState = card,
-                transitionSpec = {
-                    // 按手势方向飞出：右滑→右出、左滑→左出、上滑→上出、下滑→下出
-                    val enter = when (swipeDir) {
-                        "right" -> slideInHorizontally(tween(220)) { it }
-                        "left" -> slideInHorizontally(tween(220)) { -it }
-                        "up" -> slideInVertically(tween(220)) { it }
-                        "down" -> slideInVertically(tween(220)) { -it }
-                        else -> slideInHorizontally(tween(220)) { it }
-                    }
-                    val exit = when (swipeDir) {
-                        "right" -> slideOutHorizontally(tween(220)) { -it }
-                        "left" -> slideOutHorizontally(tween(220)) { it }
-                        "up" -> slideOutVertically(tween(220)) { -it }
-                        "down" -> slideOutVertically(tween(220)) { it }
-                        else -> slideOutHorizontally(tween(220)) { -it }
-                    }
-                    (enter + fadeIn()) togetherWith (exit + fadeOut())
-                },
-                label = "study_card",
-            ) { target ->
-                Card(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 60.dp, vertical = 34.dp),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF2A2F3B)),
-                ) {
-                    Column(
-                        Modifier.fillMaxSize().padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Text(target.w, color = Color.White,
-                            fontSize = com.crushword.ui.WordFont.size(target.w, 34f, min = 15f).sp,
-                            fontWeight = FontWeight.Bold, lineHeight = com.crushword.ui.WordFont.size(target.w, 40f, min = 19f).sp)
-                        Spacer(Modifier.height(6.dp))
-                        Text(target.ph, color = Color(0xFF9AA4B8), fontSize = 15.sp)
-                        Spacer(Modifier.height(14.dp))
-                        Text(
-                            target.d, color = Color(0xFFE6E9F0), fontSize = 16.sp,
-                            textAlign = TextAlign.Center, maxLines = 5,
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        val fam = target.familiarity.coerceIn(0, 5)
-                        val famText = "●".repeat(fam) + "○".repeat(5 - fam) +
-                            if (missCount > 0) "  -$missCount" else ""
-                        Text(famText, color = Color(0xFF5B6DF5), fontSize = 16.sp)
-                        Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            OutlinedButton(onClick = onSpeak, enabled = true) { Text("🔊 发音") }
-                            OutlinedButton(onClick = onToggleStar) {
-                                Text(if (starred) "★ 已标重点" else "☆ 标重点",
-                                    color = if (starred) Color(0xFFFFD166) else Color.Unspecified)
-                            }
+            Box(Modifier.fillMaxWidth().height(390.dp), Alignment.Center) {
+                AnimatedContent(
+                    targetState = card,
+                    transitionSpec = {
+                        // 按手势方向飞出：右滑→右出、左滑→左出、上滑→上出、下滑→下出
+                        val enter = when (swipeDir) {
+                            "right" -> slideInHorizontally(tween(220)) { it }
+                            "left" -> slideInHorizontally(tween(220)) { -it }
+                            "up" -> slideInVertically(tween(220)) { it }
+                            "down" -> slideInVertically(tween(220)) { -it }
+                            else -> slideInHorizontally(tween(220)) { it }
                         }
-                        if (exchange.isNotEmpty()) {
-                            Spacer(Modifier.height(10.dp))
+                        val exit = when (swipeDir) {
+                            "right" -> slideOutHorizontally(tween(220)) { -it }
+                            "left" -> slideOutHorizontally(tween(220)) { it }
+                            "up" -> slideOutVertically(tween(220)) { -it }
+                            "down" -> slideOutVertically(tween(220)) { it }
+                            else -> slideOutHorizontally(tween(220)) { -it }
+                        }
+                        (enter + fadeIn()) togetherWith (exit + fadeOut())
+                    },
+                    label = "study_card",
+                ) { target ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 60.dp, vertical = 34.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF2A2F3B)),
+                    ) {
+                        Column(
+                            Modifier.fillMaxSize().padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(target.w, color = Color.White,
+                                fontSize = com.crushword.ui.WordFont.size(target.w, 34f, min = 15f).sp,
+                                fontWeight = FontWeight.Bold, lineHeight = com.crushword.ui.WordFont.size(target.w, 40f, min = 19f).sp)
+                            Spacer(Modifier.height(6.dp))
+                            Text(target.ph, color = Color(0xFF9AA4B8), fontSize = 15.sp)
+                            Spacer(Modifier.height(14.dp))
                             Text(
-                                exchange.entries.joinToString("  ") { "${it.key}: ${it.value}" },
-                                color = Color(0xFF9AA4B8), fontSize = 12.sp, textAlign = TextAlign.Center,
+                                target.d, color = Color(0xFFE6E9F0), fontSize = 16.sp,
+                                textAlign = TextAlign.Center, maxLines = 5,
                             )
+                            Spacer(Modifier.height(12.dp))
+                            val fam = target.familiarity.coerceIn(0, 5)
+                            val famText = "●".repeat(fam) + "○".repeat(5 - fam) +
+                                if (missCount > 0) "  -$missCount" else ""
+                            Text(famText, color = Color(0xFF5B6DF5), fontSize = 16.sp)
+                            Spacer(Modifier.height(12.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                OutlinedButton(onClick = onSpeak, enabled = true) { Text("🔊 发音") }
+                                OutlinedButton(onClick = onToggleStar) {
+                                    Text(if (starred) "★ 已标重点" else "☆ 标重点",
+                                        color = if (starred) Color(0xFFFFD166) else Color.Unspecified)
+                                }
+                            }
+                            if (exchange.isNotEmpty()) {
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    exchange.entries.joinToString("  ") { "${it.key}: ${it.value}" },
+                                    color = Color(0xFF9AA4B8), fontSize = 12.sp, textAlign = TextAlign.Center,
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
 
-        if (feedback.isNotBlank()) {
-            Spacer(Modifier.height(8.dp))
-            Text(feedback, color = Color(0xFFFFD166), fontSize = 14.sp)
-        }
-        Spacer(Modifier.height(10.dp))
-        // 三向打分按钮：与小组件完全同款（布局/文案/配色一一对应）
-        Row(
-            Modifier.fillMaxWidth(0.96f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            val btns = listOf(
-                Triple("down", "没记住", Color(0xFFB91C1C)),
-                Triple("right", "熟悉+1", Color(0xFF15803D)),
-                Triple("up", "已掌握", Color(0xFF4338CA)),
-            )
-            btns.forEach { (action, label, color) ->
-                Button(
-                    onClick = { onAct(action) },
-                    modifier = Modifier.weight(1f).height(46.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = Color.White),
-                    contentPadding = PaddingValues(0.dp),
-                ) { Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.height(10.dp))
+            // 三向打分按钮：与小组件完全同款（布局/文案/配色一一对应）
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val btns = listOf(
+                    Triple("down", "没记住", Color(0xFFB91C1C)),
+                    Triple("right", "熟悉+1", Color(0xFF15803D)),
+                    Triple("up", "已掌握", Color(0xFF4338CA)),
+                )
+                btns.forEach { (action, label, color) ->
+                    Button(
+                        onClick = { onAct(action) },
+                        modifier = Modifier.weight(1f).height(46.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = Color.White),
+                        contentPadding = PaddingValues(0.dp),
+                    ) { Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                }
             }
+        }
+        // 浮层锚定在打分按钮上方 6dp，带半透明底避免与卡片文字混淆。
+        if (feedback.isNotBlank()) {
+            Text(
+                feedback,
+                color = Color(0xFFFFD166),
+                fontSize = 14.sp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 52.dp)
+                    .background(Color(0xCC12151C), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            )
         }
     }
 }
