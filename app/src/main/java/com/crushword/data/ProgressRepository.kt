@@ -136,6 +136,20 @@ class ProgressRepository private constructor(private val context: Context) {
         claimNext(widgetId, sessionStart, now, feedback)
     }
 
+    /**
+     * 速览页「快速勾选已掌握」：按 wordId 直接标记，不碰 widget_session、不推进刷词队列。
+     * 语义与 act(widgetId, "up") 一致（清负面点数 + 记 UP 流水），只是不切词。
+     */
+    suspend fun masterWord(wordId: String): Boolean = mutex.withLock {
+        val now = System.currentTimeMillis()
+        if (dao.progress(wordId) == null) return@withLock false
+        dao.markMastered(wordId, now)
+        // 已掌握：清零累计负面点数，自动移出陌生词列表
+        dao.progress(wordId)?.let { dao.upsertProgress(it.copy(missCount = 0)) }
+        dao.addLog(ReviewLog(0, wordId, "UP", now, prefs.deckId.first()))
+        true
+    }
+
     /** 撤销：恢复进度 + currentWordId 回指 + 清 recentIds，全在同一把锁里。 */
     suspend fun undo(widgetId: Int): ActionResult = mutex.withLock {
         val now = System.currentTimeMillis()

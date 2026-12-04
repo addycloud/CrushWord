@@ -19,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -270,6 +271,7 @@ private fun MainScreen(
                         studyJump = wordId to jumpSeq
                         tab = 0
                     },
+                    onMasteredChanged = { refreshMeta() },
                 )
                 2 -> com.crushword.ui.sentence.SentenceScreen()
                 3 -> DeckTab(
@@ -395,6 +397,7 @@ private fun BrowseTab(
     requestSeq: Long,
     refreshSeq: Int,
     onOpenInStudy: (String) -> Unit,
+    onMasteredChanged: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -461,6 +464,19 @@ private fun BrowseTab(
         ui.index = ((ui.index + delta) % ui.cards.size + ui.cards.size) % ui.cards.size
     }
 
+    /** 快速勾选已掌握：直接标记该词，列表原位刷新（保留滚动位置），并同步统计与桌面组件。 */
+    fun master(wordId: String) {
+        scope.launch {
+            val ok = ProgressRepository.get(ctx).masterWord(wordId)
+            if (ok) {
+                CrushWordWidgetReceiver.refreshAll(ctx)
+                StackBrowseProvider.refreshAll(ctx)
+                load(null, keepPosition = true)
+                onMasteredChanged()
+            }
+        }
+    }
+
     val currentCard = ui.cards.getOrNull(ui.index)
     var starred by remember(ui.index, currentCard?.wordId) {
         mutableStateOf(false)
@@ -471,7 +487,7 @@ private fun BrowseTab(
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("只读速览 · 点击单词进入刷词页；滚动模式上下滑动批量刷词", style = MaterialTheme.typography.bodyMedium)
+        Text("速览 · 勾选 ✓ 快速标记已掌握；点击单词进入刷词页", style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
             BrowseCategory.entries.forEach { c ->
@@ -509,7 +525,11 @@ private fun BrowseTab(
                     state = ui.listState,
                 ) {
                     items(ui.cards.size) { pos ->
-                        BrowseListRow(ui.cards[pos], onClick = { onOpenInStudy(ui.cards[pos].wordId) })
+                        BrowseListRow(
+                            card = ui.cards[pos],
+                            onClick = { onOpenInStudy(ui.cards[pos].wordId) },
+                            onMastered = { master(ui.cards[pos].wordId) },
+                        )
                         HorizontalDivider(color = Color(0xFF2A2F3B), thickness = 1.dp)
                     }
                 }
@@ -582,19 +602,32 @@ private fun BrowseTab(
                     Text(if (starred) "★ 已标重点" else "☆ 标重点",
                         color = if (starred) Color(0xFFFFD166) else Color.Unspecified)
                 }
+                Spacer(Modifier.width(12.dp))
+                OutlinedButton(onClick = { currentCard?.let { master(it.wordId) } }) {
+                    Text("✓ 已掌握", color = Color(0xFF8FB0FF))
+                }
             }
         }
     }
 }
 
-/** 速览列表模式的一行：词 + 音标 + 释义，紧凑排布，一屏可见多张，滚动即批量刷词。 */
+/** 速览列表模式的一行：勾选框 + 词 + 音标 + 释义；勾选 ✓ 即快速标记已掌握。 */
 @Composable
-private fun BrowseListRow(card: Candidate, onClick: () -> Unit) {
+private fun BrowseListRow(card: Candidate, onClick: () -> Unit, onMastered: () -> Unit) {
+    val mastered = card.status == "MASTERED"
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)
             .clickable { onClick() },
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // 勾选框是单向操作：勾上即已掌握；撤销请到「已掌握」Tab 恢复。
+        Checkbox(
+            checked = mastered,
+            onCheckedChange = { checked -> if (checked && !mastered) onMastered() },
+            modifier = Modifier.size(34.dp),
+            colors = CheckboxDefaults.colors(checkedColor = Color(0xFF4338CA)),
+        )
+        Spacer(Modifier.width(4.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(card.w, color = Color.White,
@@ -613,10 +646,14 @@ private fun BrowseListRow(card: Candidate, onClick: () -> Unit) {
         }
         Spacer(Modifier.width(8.dp))
         Column(horizontalAlignment = Alignment.End) {
-            Text(
-                "●".repeat(card.familiarity.coerceIn(0, 5)) + "○".repeat(5 - card.familiarity.coerceIn(0, 5)),
-                color = Color(0xFF8FB0FF), fontSize = 10.sp,
-            )
+            if (mastered) {
+                Text("✓ 已掌握", color = Color(0xFF8FB0FF), fontSize = 11.sp)
+            } else {
+                Text(
+                    "●".repeat(card.familiarity.coerceIn(0, 5)) + "○".repeat(5 - card.familiarity.coerceIn(0, 5)),
+                    color = Color(0xFF8FB0FF), fontSize = 10.sp,
+                )
+            }
         }
     }
 }
@@ -981,7 +1018,8 @@ private fun SettingsTab(
     onRecheck: (Boolean) -> Unit, onAutoSpeak: (Boolean) -> Unit, onTemplate: (String) -> Unit,
 ) {
     var template by remember { mutableStateOf("{word}\n{ph}\n{def}") }
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+    // 设置项较多，必须可上下滚动，否则「复制模板」以下内容显示不全
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("词库镜像", style = MaterialTheme.typography.titleMedium)
         MirrorMode.entries.forEach { m ->
             Row(Modifier.fillMaxWidth().clickable { onMirror(m) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
