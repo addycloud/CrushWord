@@ -45,6 +45,8 @@ fun StudyCardScreen(
     onActionReady: ((String) -> Unit) -> Unit = {},
     focusWordId: String? = null,
     focusSeq: Long = 0L,
+    todayReviews: Int = -1,
+    dailyGoal: Int = 20,
 ) {
     val context = LocalContext.current
     var card by remember { mutableStateOf<Candidate?>(null) }
@@ -125,6 +127,21 @@ fun StudyCardScreen(
                 starred = starred, missCount = missCount,
                 onSpeak = { speak() }, onToggleStar = { toggleStar() },
             )
+            // 今日打卡进度：叠在顶部，不参与卡片布局，避免显示/隐藏引起位移
+            if (todayReviews >= 0) {
+                Column(
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth(0.9f).padding(top = 8.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("今日 $todayReviews / $dailyGoal", color = Color(0xFF9AA4B8), fontSize = 12.sp)
+                    }
+                    LinearProgressIndicator(
+                        progress = { (todayReviews.toFloat() / dailyGoal.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(4.dp),
+                        color = Color(0xFF5B6DF5), trackColor = Color(0xFF3A4150),
+                    )
+                }
+            }
         }
     }
 

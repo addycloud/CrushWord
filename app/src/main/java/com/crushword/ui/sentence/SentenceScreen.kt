@@ -23,6 +23,7 @@ import com.crushword.data.BrowseCategory
 import com.crushword.data.Candidate
 import com.crushword.data.Preferences
 import com.crushword.data.ProgressRepository
+import com.crushword.data.SentenceNote
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -53,6 +54,12 @@ fun SentenceScreen() {
     var showKey by remember { mutableStateOf(false) }
     var testState by remember { mutableStateOf("") }
     var testing by remember { mutableStateOf(false) }
+    // P2 佳句沉淀：换词去重 + 佳句本
+    var lastWordId by remember { mutableStateOf<String?>(null) }
+    var notes by remember { mutableStateOf<List<SentenceNote>>(emptyList()) }
+    var showNotes by remember { mutableStateOf(false) }
+
+    suspend fun refreshNotes() { notes = repo.notes() }
 
     /** 输入框里是脱敏串且已有旧 Key 时，表示用户没改，保留原值。 */
     fun resolvedKey(): String {
@@ -66,7 +73,11 @@ fun SentenceScreen() {
 
     suspend fun nextWord() {
         val list = repo.browse(BrowseCategory.ALL, 500)
-        card = list.randomOrNull()
+        // 换词去重：优先排除上一张，避免连抽同一个词
+        val pool = if (list.size > 1) list.filter { it.wordId != lastWordId }.ifEmpty { list } else list
+        val picked = pool.randomOrNull()
+        lastWordId = picked?.wordId
+        card = picked
         sentence = ""
         result = ""
         error = ""
@@ -80,6 +91,7 @@ fun SentenceScreen() {
             model = prefs.aiModel.first(),
         )
         nextWord()
+        refreshNotes()
     }
 
     Column(
@@ -88,6 +100,7 @@ fun SentenceScreen() {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("✍️ 用词造句", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.weight(1f))
+            TextButton(onClick = { showNotes = true }) { Text("佳句本") }
             TextButton(onClick = {
                 draftProtocol = config.protocol
                 draftUrl = config.baseUrl
@@ -178,14 +191,58 @@ fun SentenceScreen() {
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF2A2F3B)),
             ) {
-                Text(
-                    result,
-                    Modifier.fillMaxWidth().padding(16.dp),
-                    color = Color(0xFFE6E9F0), fontSize = 15.sp, lineHeight = 23.sp,
-                )
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Text(
+                        result,
+                        color = Color(0xFFE6E9F0), fontSize = 15.sp, lineHeight = 23.sp,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(onClick = {
+                        scope.launch {
+                            repo.saveNote(card?.w ?: "", sentence, result, card?.wordId ?: "")
+                            refreshNotes()
+                        }
+                    }) { Text("☆ 收藏佳句") }
+                }
             }
         }
         Spacer(Modifier.height(24.dp))
+    }
+
+    // 佳句本：查看 / 删除沉淀的好句子
+    if (showNotes) {
+        AlertDialog(
+            onDismissRequest = { showNotes = false },
+            title = { Text("佳句本（${notes.size}）") },
+            text = {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    if (notes.isEmpty()) {
+                        Text("还没有收藏的句子，提交诊断后可点「收藏佳句」。", color = Color.Gray)
+                    } else {
+                        notes.forEach { n ->
+                            Card(
+                                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFF2A2F3B)),
+                            ) {
+                                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                    Text("${n.word} · ${java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(n.at))}",
+                                        color = Color(0xFF8FB0FF), fontSize = 12.sp)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(n.sentence, color = Color.White, fontSize = 14.sp)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(n.feedback, color = Color(0xFF9AA4B8), fontSize = 12.sp, maxLines = 4)
+                                    Spacer(Modifier.height(4.dp))
+                                    TextButton(onClick = {
+                                        scope.launch { repo.deleteNote(n.id); refreshNotes() }
+                                    }) { Text("删除", color = Color(0xFFF87171)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showNotes = false }) { Text("关闭") } },
+        )
     }
 
     if (showConfig) {

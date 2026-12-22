@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.crushword.ai.AiProtocol
@@ -32,6 +33,15 @@ enum class IntervalMode(val key: String, val label: String) {
     RELAXED("relaxed", "宽松（间隔 ×2）"),
     INTENSIVE("intensive", "密集（间隔 ÷2）");
     companion object { fun from(s: String?) = entries.firstOrNull { it.key == s } ?: STANDARD }
+}
+
+/** 统计页导出用的熟悉度档位（可多选）。 */
+enum class FamiliarityBand(val key: String, val label: String) {
+    MISS("miss", "没记住"),
+    UNKNOWN("unknown", "未学习"),
+    WEAK("weak", "不熟"),
+    FAMILIAR("familiar", "熟悉"),
+    MASTERED("mastered", "已掌握");
 }
 
 /** 方案 E 速览小组件的分类 */
@@ -66,6 +76,8 @@ class Preferences private constructor(private val context: Context) {
         val AI_KEY = stringPreferencesKey("ai_key")
         val AI_MODEL = stringPreferencesKey("ai_model")
         val WIDGET_AUTO_SPEAK = booleanPreferencesKey("widget_auto_speak")
+        val DAILY_GOAL = intPreferencesKey("daily_goal")
+        val ADAPTIVE_INTERVAL = booleanPreferencesKey("adaptive_interval")
 
         fun browseCategory(widgetId: Int) = stringPreferencesKey("browse_category_$widgetId")
 
@@ -97,6 +109,14 @@ class Preferences private constructor(private val context: Context) {
     /** 打分小组件切到新词后自动发音，默认关闭（避免桌面频繁出声）。 */
     val widgetAutoSpeak: Flow<Boolean> = AppDataStore.get(context).data.map {
         it[Keys.WIDGET_AUTO_SPEAK] ?: false
+    }
+    /** 每日复习目标（默认 20 词），首页打卡进度用。 */
+    val dailyGoal: Flow<Int> = AppDataStore.get(context).data.map {
+        (it[Keys.DAILY_GOAL] ?: 20).coerceIn(1, 500)
+    }
+    /** 自适应复习间隔：按熟悉度 / 负面点数动态调整，默认开启。 */
+    val adaptiveInterval: Flow<Boolean> = AppDataStore.get(context).data.map {
+        it[Keys.ADAPTIVE_INTERVAL] ?: true
     }
 
     /** AI 造句诊断：兼容 OpenAI / Anthropic 接口，默认 DeepSeek。 */
@@ -134,6 +154,10 @@ class Preferences private constructor(private val context: Context) {
         AppDataStore.get(context).edit { it[Keys.CARD_CLICK_ACTION] = action.key }
     suspend fun setWidgetAutoSpeak(on: Boolean) =
         AppDataStore.get(context).edit { it[Keys.WIDGET_AUTO_SPEAK] = on }
+    suspend fun setDailyGoal(goal: Int) =
+        AppDataStore.get(context).edit { it[Keys.DAILY_GOAL] = goal.coerceIn(1, 500) }
+    suspend fun setAdaptiveInterval(on: Boolean) =
+        AppDataStore.get(context).edit { it[Keys.ADAPTIVE_INTERVAL] = on }
     suspend fun setAiConfig(protocol: AiProtocol, baseUrl: String, key: String, model: String) =
         AppDataStore.get(context).edit { p ->
             p[Keys.AI_PROTOCOL] = protocol.key

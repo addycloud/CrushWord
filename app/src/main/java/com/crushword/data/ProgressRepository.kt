@@ -24,6 +24,8 @@ data class Stats(
     val down: Int,
     val undo: Int,
     val recentDays: Map<String, Int>,
+    val todayReviews: Int = 0,
+    val streakDays: Int = 0,
 )
 
 /**
@@ -38,13 +40,21 @@ class ProgressRepository private constructor(private val context: Context) {
     private val prefs = Preferences.get(context)
     private val mutex = Mutex()
 
-    /** 当前间隔（V2 可配置策略）。重命名指标准间隔表，不改动 act() 的调用点。 */
-    private suspend fun intervalFor(f: Int): Long {
+    /**
+     * 当前间隔（V2 可配置策略 + P2 自适应）。
+     * 自适应开启时：没记住累计次数越多，间隔越短（最低压到 1/4），
+     * 让反复出错的词更快回来复习；关闭时保持标准间隔表。
+     */
+    private suspend fun intervalFor(f: Int, missCount: Int = 0): Long {
         val base = Companion.intervalFor(f)
+        val adaptive = if (prefs.adaptiveInterval.first() && missCount > 0) {
+            val factor = (1f / (1f + missCount * 0.4f)).coerceAtLeast(0.25f)
+            (base * factor).toLong().coerceAtLeast(60_000L)
+        } else base
         return when (prefs.intervalMode.first()) {
-            IntervalMode.RELAXED -> base * 2
-            IntervalMode.INTENSIVE -> maxOf(60_000L, base / 2)
-            else -> base
+            IntervalMode.RELAXED -> adaptive * 2
+            IntervalMode.INTENSIVE -> maxOf(60_000L, adaptive / 2)
+            else -> adaptive
         }
     }
 
@@ -86,12 +96,12 @@ class ProgressRepository private constructor(private val context: Context) {
                 dao.addLog(ReviewLog(0, currentId, "LEFT", now, prefs.deckId.first()))
             }
             "right" -> {
-                // 熟悉 +1：从负数恢复时也走 +1，上限 5
+                // 熟悉 +1：从负数恢复时也走 +1，上限 5；自适应间隔按未清的负面点数缩短
                 val f = (progress.familiarity + 1).coerceAtMost(5)
                 dao.upsertProgress(progress.copy(
                     familiarity = f,
                     status = "REVIEW",
-                    dueAt = now + intervalFor(f),
+                    dueAt = now + intervalFor(f, progress.missCount),
                     updatedAt = now,
                 ))
                 dao.addLog(ReviewLog(0, currentId, "RIGHT", now, prefs.deckId.first()))
@@ -260,6 +270,20 @@ class ProgressRepository private constructor(private val context: Context) {
         dao.resetMiss(wordId, System.currentTimeMillis())
     }
 
+    /** 默写测试答对：对指定词熟悉 +1（不推进刷词队列、不写撤销快照）。 */
+    suspend fun rightWord(wordId: String) = mutex.withLock {
+        val p = dao.progress(wordId) ?: return@withLock
+        val now = System.currentTimeMillis()
+        val f = (p.familiarity + 1).coerceAtMost(5)
+        dao.upsertProgress(p.copy(
+            familiarity = f,
+            status = "REVIEW",
+            dueAt = now + intervalFor(f, p.missCount),
+            updatedAt = now,
+        ))
+        dao.addLog(ReviewLog(0, wordId, "RIGHT", now, prefs.deckId.first()))
+    }
+
     /** 把指定词设为某 widget 的当前卡（小组件点进来时定位到那张词卡）。 */
     suspend fun focusCard(widgetId: Int, wordId: String): Candidate? {
         val card = dao.candidateById(wordId) ?: return null
@@ -294,9 +318,25 @@ class ProgressRepository private constructor(private val context: Context) {
         return dao.browseCount(deckId, category.key, System.currentTimeMillis())
     }
 
-    /** V2 统计概览。 */
+    /** V2 统计概览（含今日打卡 / 连续天数）。 */
     suspend fun stats(): Stats {
         val counts = dao.actionCounts().associate { it.action to it.n }
+        val zone = java.time.ZoneId.systemDefault()
+        val today = java.time.LocalDate.now(zone)
+        val todayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
+        val times = dao.reviewTimesSince(
+            today.minusDays(60).atStartOfDay(zone).toInstant().toEpochMilli(),
+        )
+        val byDay = times.map {
+            java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate()
+        }.toSet()
+        // 连续天数：从今天往前数，今天没打分则从昨天算起（今天还没开始不算断签）
+        var cursor = if (byDay.contains(today)) today else today.minusDays(1)
+        var streak = 0
+        while (byDay.contains(cursor) && streak < 365) {
+            streak++
+            cursor = cursor.minusDays(1)
+        }
         return Stats(
             mastered = dao.countMastered(),
             learning = dao.countLearning(),
@@ -306,13 +346,43 @@ class ProgressRepository private constructor(private val context: Context) {
             up = counts["UP"] ?: 0,
             down = counts["DOWN"] ?: 0,
             undo = counts["UNDO"] ?: 0,
-            recentDays = dao.reviewTimesSince(
-                java.time.LocalDate.now().minusDays(6).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
-            ).groupingBy {
-                java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
-            }.eachCount(),
+            recentDays = times.filter { it >= today.minusDays(6).atStartOfDay(zone).toInstant().toEpochMilli() }
+                .groupingBy {
+                    java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toString()
+                }.eachCount(),
+            todayReviews = times.count { it >= todayStart },
+            streakDays = streak,
         )
     }
+
+    /** 当前词书已掌握数（词库进度条）。 */
+    suspend fun masteredInDeck(deckId: String): Int = dao.masteredInDeck(deckId)
+
+    /** 按选中的熟悉度档位导出单词（一行一个，纯单词无释义）。 */
+    suspend fun exportWords(bands: Set<FamiliarityBand>): List<String> {
+        if (bands.isEmpty()) return emptyList()
+        fun on(b: FamiliarityBand) = if (bands.contains(b)) 1 else 0
+        return dao.exportWordsByFamiliarity(
+            miss = on(FamiliarityBand.MISS),
+            unknown = on(FamiliarityBand.UNKNOWN),
+            weak = on(FamiliarityBand.WEAK),
+            familiar = on(FamiliarityBand.FAMILIAR),
+            mastered = on(FamiliarityBand.MASTERED),
+        )
+    }
+
+    // ---------- 造句佳句沉淀 ----------
+
+    suspend fun saveNote(word: String, sentence: String, feedback: String, wordId: String = "") {
+        dao.addNote(SentenceNote(
+            wordId = wordId, word = word, sentence = sentence,
+            feedback = feedback, at = System.currentTimeMillis(),
+        ))
+    }
+
+    suspend fun notes(): List<SentenceNote> = dao.notes()
+
+    suspend fun deleteNote(id: Long) = dao.deleteNote(id)
 
     /** 掌握后 30 天保持性复测：把到期已掌握词恢复为 REVIEW（V2 可关）。 */
     suspend fun recheckMastered(now: Long): Int {

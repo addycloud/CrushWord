@@ -85,6 +85,17 @@ data class DeckMeta(
     val installedAt: Long,
 )
 
+/** 造句佳句：用户写的好句子 + AI 诊断建议，沉淀下来可回看（v6 新增）。 */
+@Entity(tableName = "sentence_note")
+data class SentenceNote(
+    @androidx.room.PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val wordId: String,
+    val word: String,
+    val sentence: String,
+    val feedback: String,
+    val at: Long,
+)
+
 /** 撤销快照：每个 widget 独立，下一次动作覆盖；渲染时按 at 判断 5 秒过期。 */
 @Entity(tableName = "undo_snapshot", primaryKeys = ["widgetId"])
 data class UndoSnapshot(

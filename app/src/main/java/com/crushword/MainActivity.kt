@@ -46,8 +46,12 @@ import com.crushword.ui.settings.WidgetManageScreen
 import com.crushword.ui.study.StudyCardScreen
 import com.crushword.widget.CrushWordWidgetReceiver
 import com.crushword.widget.browse.StackBrowseProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
@@ -57,6 +61,25 @@ class MainActivity : ComponentActivity() {
     private var studyWordId by mutableStateOf<String?>(null)
     private var targetTab by mutableIntStateOf(1)
     private var browseRequestSeq by mutableLongStateOf(0L)
+    private var exportCount by mutableIntStateOf(0)
+
+    // SAF 导出：先让用户选保存位置，再把单词写入 txt（一行一个，无释义）
+    private var pendingExport by mutableStateOf<List<String>>(emptyList())
+    private val createExport = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri ->
+        if (uri != null) {
+            val text = pendingExport.joinToString("\n")
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                    withContext(Dispatchers.Main) { exportCount = pendingExport.size }
+                } catch (_: Exception) {
+                    withContext(Dispatchers.Main) { exportCount = -1 }
+                }
+            }
+        }
+    }
 
     private val pickJsonl = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -84,6 +107,15 @@ class MainActivity : ComponentActivity() {
                     studyWordId = studyWordId,
                     targetTab = targetTab,
                     browseRequestSeq = browseRequestSeq,
+                    exportCount = exportCount,
+                    onExport = { bands ->
+                        lifecycleScope.launch {
+                            val words = ProgressRepository.get(this@MainActivity).exportWords(bands)
+                            pendingExport = words
+                            val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())
+                            createExport.launch("crushword-words-$stamp.txt")
+                        }
+                    },
                 )
             }
         }
@@ -163,6 +195,8 @@ private fun MainScreen(
     studyWordId: String?,
     targetTab: Int,
     browseRequestSeq: Long,
+    exportCount: Int = 0,
+    onExport: (Set<FamiliarityBand>) -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -177,6 +211,9 @@ private fun MainScreen(
     var interval by remember { mutableStateOf(IntervalMode.STANDARD) }
     var recheck by remember { mutableStateOf(true) }
     var autoSpeak by remember { mutableStateOf(false) }
+    var dailyGoal by remember { mutableIntStateOf(20) }
+    var adaptiveInterval by remember { mutableStateOf(true) }
+    var deckMastered by remember { mutableIntStateOf(0) }
     var stats by remember { mutableStateOf<Stats?>(null) }
     var currentDeck by remember { mutableStateOf("") }
     var downloadingDeck by remember { mutableStateOf<String?>(null) }
@@ -199,6 +236,9 @@ private fun MainScreen(
             interval = Preferences.get(ctx).intervalMode.first()
             recheck = Preferences.get(ctx).recheckEnabled.first()
             autoSpeak = Preferences.get(ctx).widgetAutoSpeak.first()
+            dailyGoal = Preferences.get(ctx).dailyGoal.first()
+            adaptiveInterval = Preferences.get(ctx).adaptiveInterval.first()
+            deckMastered = ProgressRepository.get(ctx).masteredInDeck(currentDeck)
             stats = ProgressRepository.get(ctx).stats()
         }
     }
@@ -209,7 +249,7 @@ private fun MainScreen(
         if (browseRequestSeq > 0L) tab = targetTab
     }
 
-    val tabs = listOf("刷词", "速览", "造句", "词库", "已掌握", "重点", "陌生", "小组件", "统计", "设置")
+    val tabs = listOf("刷词", "速览", "造句", "词库", "已掌握", "重点", "陌生", "默写", "小组件", "统计", "设置")
     // 底部只放 4 个高频页面；次级页面收进右上角「更多」，无需横向滑动。
     val primaryTabs = listOf(0, 1, 2, 3)
     val primaryIcons = listOf("🏠", "📖", "✍️", "📚")
@@ -231,7 +271,7 @@ private fun MainScreen(
                         expanded = moreExpanded,
                         onDismissRequest = { moreExpanded = false },
                     ) {
-                        (4..9).forEach { i ->
+                        (4..10).forEach { i ->
                             DropdownMenuItem(
                                 text = { Text(tabs[i]) },
                                 onClick = { moreExpanded = false; goTo(i) },
@@ -259,6 +299,8 @@ private fun MainScreen(
                 0 -> HomeStudyTab(
                     focusWordId = studyJump?.first ?: studyWordId,
                     focusSeq = studyJump?.second ?: browseRequestSeq,
+                    todayReviews = stats?.todayReviews ?: -1,
+                    dailyGoal = dailyGoal,
                 )
                 1 -> BrowseTab(
                     ui = browseUi,
@@ -275,7 +317,7 @@ private fun MainScreen(
                 )
                 2 -> com.crushword.ui.sentence.SentenceScreen()
                 3 -> DeckTab(
-                    decks, installed, currentDeck, status, importResult, downloadingDeck,
+                    decks, installed, currentDeck, deckMastered, status, importResult, downloadingDeck,
                     onFetch = {
                         scope.launch {
                             status = "获取词库列表…"
@@ -352,13 +394,18 @@ private fun MainScreen(
                         }
                     },
                 )
-                7 -> WidgetManageScreen()
-                8 -> StatsScreen(stats)
-                9 -> SettingsTab(mirror, interval, recheck, autoSpeak, status,
+                7 -> com.crushword.ui.study.RecallScreen()
+                8 -> WidgetManageScreen()
+                9 -> StatsScreen(stats, dailyGoal, exportCount, onExport)
+                10 -> SettingsTab(
+                    mirror, interval, recheck, autoSpeak, status,
+                    dailyGoal, adaptiveInterval,
                     onMirror = { m -> scope.launch { Preferences.get(ctx).setMirror(m); mirror = m } },
                     onInterval = { v -> scope.launch { Preferences.get(ctx).setIntervalMode(v); interval = v } },
                     onRecheck = { on -> scope.launch { Preferences.get(ctx).setRecheckEnabled(on); recheck = on } },
                     onAutoSpeak = { on -> scope.launch { Preferences.get(ctx).setWidgetAutoSpeak(on); autoSpeak = on } },
+                    onDailyGoal = { g -> scope.launch { Preferences.get(ctx).setDailyGoal(g); dailyGoal = g } },
+                    onAdaptiveInterval = { on -> scope.launch { Preferences.get(ctx).setAdaptiveInterval(on); adaptiveInterval = on } },
                     onTemplate = { t -> scope.launch { Preferences.get(ctx).setCopyTemplate(t) } },
                 )
             }
@@ -368,12 +415,13 @@ private fun MainScreen(
 
 /** 首页：与桌面打分小组件同语义的四向滑动刷词。 */
 @Composable
-private fun HomeStudyTab(focusWordId: String?, focusSeq: Long) {
+private fun HomeStudyTab(focusWordId: String?, focusSeq: Long, todayReviews: Int, dailyGoal: Int) {
     val ctx = LocalContext.current
     val repo = remember { ProgressRepository.get(ctx) }
     StudyCardScreen(
         repo = repo, widgetId = MainActivity.APP_STUDY_WIDGET_ID, title = "刷词",
         focusWordId = focusWordId, focusSeq = focusSeq,
+        todayReviews = todayReviews, dailyGoal = dailyGoal,
     )
 }
 
@@ -467,11 +515,22 @@ private fun BrowseTab(
     /** 快速勾选已掌握：直接标记该词，列表原位刷新（保留滚动位置），并同步统计与桌面组件。 */
     fun master(wordId: String) {
         scope.launch {
+            // 卡片模式：勾选后该词会移出当前分类，先记住它的下一张作为锚点，
+            // 否则 keepPosition 会用 listState 的默认 0 定位，导致跳回第一张。
+            val anchorId = if (!ui.listMode) {
+                ui.cards.getOrNull(ui.index + 1)?.wordId
+                    ?: ui.cards.getOrNull(ui.index - 1)?.wordId
+            } else null
             val ok = ProgressRepository.get(ctx).masterWord(wordId)
             if (ok) {
                 CrushWordWidgetReceiver.refreshAll(ctx)
                 StackBrowseProvider.refreshAll(ctx)
-                load(null, keepPosition = true)
+                if (anchorId != null) {
+                    // 卡片模式带锚点刷新：直接定位到相邻那张，避免回退到第一张
+                    load(anchorId)
+                } else {
+                    load(null, keepPosition = true)
+                }
                 onMasteredChanged()
             }
         }
@@ -694,6 +753,7 @@ private fun DeckTab(
     decks: List<DeckDownloader.DeckFile>,
     installed: List<DeckMeta>,
     currentDeck: String,
+    deckMastered: Int,
     status: String,
     importResult: String,
     downloadingDeck: String?,
@@ -731,7 +791,15 @@ private fun DeckTab(
                     Text("当前使用", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8FB0FF))
                     Spacer(Modifier.height(2.dp))
                     Text(cur.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("共 ${cur.words} 词 · 安装于 ${java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(cur.installedAt))}",
+                    val pct = if (cur.words > 0) (deckMastered * 100 / cur.words) else 0
+                    Text("已掌握 $deckMastered / ${cur.words} 词（$pct%）",
+                        style = MaterialTheme.typography.bodySmall, color = Color(0xFF8FB0FF))
+                    LinearProgressIndicator(
+                        progress = { if (cur.words > 0) deckMastered.toFloat() / cur.words else 0f },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(6.dp),
+                        color = Color(0xFF5B6DF5), trackColor = Color(0xFF3A4150),
+                    )
+                    Text("安装于 ${java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(cur.installedAt))}",
                         style = MaterialTheme.typography.bodySmall, color = Color.Gray)
                 }
             }
@@ -1014,8 +1082,10 @@ private fun StarredTab(words: List<Candidate>, onUnstar: (String) -> Unit) {
 @Composable
 private fun SettingsTab(
     mirror: MirrorMode, interval: IntervalMode, recheck: Boolean, autoSpeak: Boolean, status: String,
+    dailyGoal: Int, adaptiveInterval: Boolean,
     onMirror: (MirrorMode) -> Unit, onInterval: (IntervalMode) -> Unit,
-    onRecheck: (Boolean) -> Unit, onAutoSpeak: (Boolean) -> Unit, onTemplate: (String) -> Unit,
+    onRecheck: (Boolean) -> Unit, onAutoSpeak: (Boolean) -> Unit,
+    onDailyGoal: (Int) -> Unit, onAdaptiveInterval: (Boolean) -> Unit, onTemplate: (String) -> Unit,
 ) {
     var template by remember { mutableStateOf("{word}\n{ph}\n{def}") }
     // 设置项较多，必须可上下滚动，否则「复制模板」以下内容显示不全
@@ -1036,6 +1106,25 @@ private fun SettingsTab(
             }
         }
         Spacer(Modifier.height(16.dp))
+        Text("每日目标", style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("$dailyGoal 词/天", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF8FB0FF))
+            Spacer(Modifier.weight(1f))
+            OutlinedButton(onClick = { onDailyGoal((dailyGoal - 5).coerceAtLeast(5)) }) { Text("−5") }
+            Spacer(Modifier.width(6.dp))
+            OutlinedButton(onClick = { onDailyGoal((dailyGoal + 5).coerceAtMost(500)) }) { Text("+5") }
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(adaptiveInterval, onCheckedChange = onAdaptiveInterval)
+            Spacer(Modifier.width(8.dp))
+            Column {
+                Text("自适应复习间隔")
+                Text("没记住的次数越多，间隔越短，让错题更快回来",
+                    style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Switch(recheck, onCheckedChange = onRecheck)
             Spacer(Modifier.width(8.dp))

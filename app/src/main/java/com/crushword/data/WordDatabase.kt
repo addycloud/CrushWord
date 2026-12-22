@@ -14,8 +14,9 @@ import androidx.room.RoomDatabase
         ReviewLog::class,
         DeckMeta::class,
         UndoSnapshot::class,
+        SentenceNote::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class WordDatabase : RoomDatabase() {
@@ -99,6 +100,25 @@ abstract class WordDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v5→v6：新增 sentence_note（造句佳句沉淀）。
+         * 只 CREATE TABLE，绝不改动已有表——吸取 v4 重建表导致 schema 校验闪退的教训。
+         */
+        private val MIGRATION_5_6 = object : androidx.room.migration.Migration(5, 6) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS sentence_note (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        wordId TEXT NOT NULL,
+                        word TEXT NOT NULL,
+                        sentence TEXT NOT NULL,
+                        feedback TEXT NOT NULL,
+                        at INTEGER NOT NULL
+                    )
+                """.trimIndent())
+            }
+        }
+
         @Volatile
         private var INSTANCE: WordDatabase? = null
 
@@ -107,7 +127,7 @@ abstract class WordDatabase : RoomDatabase() {
                 context.applicationContext,
                 WordDatabase::class.java,
                 "crushword.db",
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { INSTANCE = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build().also { INSTANCE = it }
         }
     }
 }

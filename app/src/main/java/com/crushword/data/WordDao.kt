@@ -309,6 +309,48 @@ interface WordDao {
     @Query("SELECT w.wordId, w.ex FROM word_entry w WHERE w.wordId IN (:ids)")
     suspend fun exchanges(ids: Set<String>): List<ExchangeRow>
 
+    /** 今日打分次数（打卡进度）：统计 review_log 中今天零点之后的动作条数。 */
+    @Query("SELECT COUNT(*) FROM review_log WHERE at >= :since")
+    suspend fun reviewCountSince(since: Long): Int
+
+    /** 当前词书的已掌握数（词库进度条展示）。 */
+    @Query("""
+        SELECT COUNT(*) FROM deck_word dw
+        JOIN word_progress p ON p.wordId = dw.wordId
+        WHERE dw.deckId = :deckId AND p.status = 'MASTERED'
+    """)
+    suspend fun masteredInDeck(deckId: String): Int
+
+    /**
+     * 按熟悉度档位导出单词。档位用 familiarity 数值区间表达，已掌握单独按 status 判定。
+     * 每个区间参数独立开关：传入 0/1 控制该档是否纳入结果。
+     */
+    @Query("""
+        SELECT e.w FROM word_progress p JOIN word_entry e ON e.wordId = p.wordId
+        WHERE (
+            (:miss = 1 AND p.familiarity < 0) OR
+            (:unknown = 1 AND p.familiarity = 0 AND p.status != 'MASTERED') OR
+            (:weak = 1 AND p.familiarity > 0 AND p.familiarity <= 1 AND p.status != 'MASTERED') OR
+            (:familiar = 1 AND p.familiarity >= 2 AND p.status != 'MASTERED') OR
+            (:mastered = 1 AND p.status = 'MASTERED')
+        )
+        ORDER BY e.w COLLATE NOCASE ASC
+    """)
+    suspend fun exportWordsByFamiliarity(
+        miss: Int, unknown: Int, weak: Int, familiar: Int, mastered: Int,
+    ): List<String>
+
+    // ---------- 造句佳句 ----------
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun addNote(note: SentenceNote)
+
+    @Query("SELECT * FROM sentence_note ORDER BY at DESC LIMIT :limit")
+    suspend fun notes(limit: Int = 200): List<SentenceNote>
+
+    @Query("DELETE FROM sentence_note WHERE id = :id")
+    suspend fun deleteNote(id: Long)
+
     // ---------- 撤销快照 ----------
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
